@@ -1,6 +1,7 @@
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
 using Microsoft.EntityFrameworkCore;
+using System.Text.Json.Serialization;
 using MuhasebeTakip2.App.Data;
 using MuhasebeTakip2.App.Models;
 using MuhasebeTakip2.App.Services;
@@ -10,7 +11,7 @@ namespace MuhasebeTakip2.App.Pages;
 [RequestSizeLimit(17 * 1024 * 1024)]
 [RequestFormLimits(MultipartBodyLengthLimit = 17 * 1024 * 1024)]
 [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
-public sealed class PanelModel(PrivateAccessService privateAccess, AppDbContext db, PrivateMediaStore media) : PageModel
+public sealed class PanelModel(PrivateAccessService privateAccess, AppDbContext db, PrivateMediaStore media, PrivatePresenceTracker presenceTracker) : PageModel
 {
     public string OtherPersonName { get; private set; } = "";
     public string CurrentPersonName { get; private set; } = "";
@@ -27,7 +28,13 @@ public sealed class PanelModel(PrivateAccessService privateAccess, AppDbContext 
     };
 
     public bool ShowLastSeen { get; private set; } = true;
-    public DateTime? OtherLastSeenAtUtc { get; private set; }
+    public PeerPresence? OtherPresence { get; private set; }
+    public sealed record PeerPresence(bool Online, DateTime? LastSeenAtUtc);
+    private sealed record PresencePayload(bool ShowLastSeen, int OtherTypingRemainingMs,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] PeerPresence? Peer)
+    {
+        public bool OtherTyping => OtherTypingRemainingMs > 0;
+    }
 
     public int OtherTypingRemainingMs { get; private set; }
     public DateTime ServerNowUtc => media.Now;
@@ -57,7 +64,7 @@ public sealed class PanelModel(PrivateAccessService privateAccess, AppDbContext 
         var messages = await LoadMessagesAsync();
         await LoadReplyPreviewsAsync(messages);
         await LoadPresenceAsync();
-        return new JsonResult(new { serverNowUtc = ServerNowUtc, presence = new { showLastSeen = ShowLastSeen, otherLastSeenAtUtc = OtherLastSeenAtUtc, otherTyping = OtherTypingRemainingMs > 0, otherTypingRemainingMs = OtherTypingRemainingMs }, messages = messages.Select(message => new
+        return new JsonResult(new { serverNowUtc = ServerNowUtc, presence = new PresencePayload(ShowLastSeen, OtherTypingRemainingMs, OtherPresence), messages = messages.Select(message => new
         {
             id = message.Id,
             senderPerson = message.SenderPerson,
@@ -354,7 +361,7 @@ public sealed class PanelModel(PrivateAccessService privateAccess, AppDbContext 
         var now = DateTime.UtcNow;
         await db.Database.ExecuteSqlInterpolatedAsync($"""
             INSERT INTO "PrivatePresence" ("PersonNumber", "LastSeenAtUtc", "ShowLastSeen", "MessagesClearedAtUtc")
-            VALUES ({person}, {now}, {true}, {now})
+            VALUES ({person}, {DateTime.UnixEpoch}, {true}, {now})
             ON CONFLICT ("PersonNumber") DO UPDATE SET "MessagesClearedAtUtc" = EXCLUDED."MessagesClearedAtUtc"
             """, HttpContext.RequestAborted);
         return new JsonResult(new { success = true });
@@ -368,11 +375,10 @@ public sealed class PanelModel(PrivateAccessService privateAccess, AppDbContext 
             return BadRequest();
 
         var person = HttpContext.Session.GetString("PrivatePerson") == "1" ? 1 : 2;
-        var now = DateTime.UtcNow;
         // Atomic upsert also handles a first settings request from multiple tabs.
         await db.Database.ExecuteSqlInterpolatedAsync($"""
             INSERT INTO "PrivatePresence" ("PersonNumber", "LastSeenAtUtc", "ShowLastSeen")
-            VALUES ({person}, {now}, {showLastSeen.Value})
+            VALUES ({person}, {DateTime.UnixEpoch}, {showLastSeen.Value})
             ON CONFLICT ("PersonNumber") DO UPDATE SET "ShowLastSeen" = EXCLUDED."ShowLastSeen"
             """, HttpContext.RequestAborted);
         return new JsonResult(new { showLastSeen = showLastSeen.Value });
@@ -391,40 +397,52 @@ public sealed class PanelModel(PrivateAccessService privateAccess, AppDbContext 
         // Null means stopped; a timestamp expires after five seconds without a heartbeat.
         await db.Database.ExecuteSqlInterpolatedAsync($"""
             INSERT INTO "PrivatePresence" ("PersonNumber", "LastSeenAtUtc", "ShowLastSeen", "TypingUpdatedAtUtc")
-            VALUES ({person}, {now}, {true}, {updatedAt})
+            VALUES ({person}, {DateTime.UnixEpoch}, {true}, {updatedAt})
             ON CONFLICT ("PersonNumber") DO UPDATE SET "TypingUpdatedAtUtc" = EXCLUDED."TypingUpdatedAtUtc"
             """, HttpContext.RequestAborted);
         return new JsonResult(new { success = true });
     }
+
+    public async Task<IActionResult> OnPostPresenceAsync([FromForm] Guid tabId, [FromForm] long sequence,
+        [FromForm] bool? visible, [FromForm] long eventTimeMs)
+    {
+        if (!HasAccess)
+            return Unauthorized();
+        if (tabId == Guid.Empty || sequence <= 0 || visible is null || eventTimeMs <= 0 || eventTimeMs > 253402300799999)
+            return BadRequest();
+
+        var person = HttpContext.Session.GetString("PrivatePerson") == "1" ? 1 : 2;
+        if (presenceTracker.Update(person, tabId, sequence, visible.Value,
+            DateTimeOffset.FromUnixTimeMilliseconds(eventTimeMs).UtcDateTime) && !visible.Value)
+        {
+            // A page leaving may close the connection before persistence completes.
+            await presenceTracker.SaveExitAsync(person, db, CancellationToken.None);
+        }
+        return new NoContentResult();
+    }
+
     private async Task LoadPresenceAsync()
     {
         var person = HttpContext.Session.GetString("PrivatePerson") == "1" ? 1 : 2;
-        var now = DateTime.UtcNow;
-        var cutoff = now.AddSeconds(-30);
+        var otherPerson = 3 - person;
+        presenceTracker.Read(person);
+        presenceTracker.Read(otherPerson);
+        await presenceTracker.SaveExitAsync(person, db, HttpContext.RequestAborted);
+        await presenceTracker.SaveExitAsync(otherPerson, db, HttpContext.RequestAborted);
         var presences = await db.PrivatePresences.AsNoTracking().ToListAsync(HttpContext.RequestAborted);
-        var own = presences.SingleOrDefault(presence => presence.PersonNumber == person);
-        if (own is null)
-        {
-            await db.Database.ExecuteSqlInterpolatedAsync($"""
-                INSERT INTO "PrivatePresence" ("PersonNumber", "LastSeenAtUtc", "ShowLastSeen")
-                VALUES ({person}, {now}, {true}) ON CONFLICT ("PersonNumber") DO NOTHING
-                """, HttpContext.RequestAborted);
-            own = await db.PrivatePresences.AsNoTracking().SingleAsync(presence => presence.PersonNumber == person, HttpContext.RequestAborted);
-        }
-        else if (own.LastSeenAtUtc <= cutoff)
-        {
-            // The predicate prevents simultaneous tabs/requests from repeatedly writing the timestamp.
-            await db.PrivatePresences.Where(presence => presence.PersonNumber == person && presence.LastSeenAtUtc <= cutoff)
-                .ExecuteUpdateAsync(update => update.SetProperty(presence => presence.LastSeenAtUtc, now), HttpContext.RequestAborted);
-        }
-        ShowLastSeen = own.ShowLastSeen;
-        var other = presences.SingleOrDefault(presence => presence.PersonNumber != person);
+        ShowLastSeen = presences.SingleOrDefault(presence => presence.PersonNumber == person)?.ShowLastSeen ?? true;
+        var other = presences.SingleOrDefault(presence => presence.PersonNumber == otherPerson);
         // Typing is independent of last-seen privacy; expose only its short remaining lifetime.
         OtherTypingRemainingMs = other?.TypingUpdatedAtUtc is DateTime typedAt
-            ? (int)Math.Clamp((typedAt.AddSeconds(5) - now).TotalMilliseconds, 0, 5000) : 0;
-        // A hidden timestamp must never be included in HTML or JSON.
-        OtherLastSeenAtUtc = other is { ShowLastSeen: true }
-            ? DateTime.SpecifyKind(other.LastSeenAtUtc, DateTimeKind.Utc) : null;
+            ? (int)Math.Clamp((typedAt.AddSeconds(5) - DateTime.UtcNow).TotalMilliseconds, 0, 5000) : 0;
+        if (ShowLastSeen && (other?.ShowLastSeen ?? true))
+        {
+            var peer = presenceTracker.Read(otherPerson);
+            var stored = other?.LastSeenAtUtc ?? DateTime.UnixEpoch;
+            var lastSeen = peer.LastExit > stored ? peer.LastExit.Value : stored;
+            OtherPresence = new PeerPresence(peer.Online, !peer.Online && lastSeen > DateTime.UnixEpoch
+                ? DateTime.SpecifyKind(lastSeen, DateTimeKind.Utc) : null);
+        }
     }
 
     private async Task<List<PrivateMessage>> LoadMessagesAsync()

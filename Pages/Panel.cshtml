@@ -122,7 +122,7 @@
             <div class="header-left">
                 <div>
                     <div class="avatar">@Model.OtherPersonName</div>
-                    <p id="last-seen" class="last-seen" data-at="@Model.OtherLastSeenAtUtc?.ToString("O")" hidden></p>
+                    <p id="last-seen" class="last-seen" data-presence-url="@Url.Page("/Panel", "Presence")" data-at="@Model.OtherPresence?.LastSeenAtUtc?.ToString("O")" data-online="@(Model.OtherPresence?.Online == true ? "true" : null)" hidden></p>
                 </div>
                 <details id="header-menu" class="header-menu">
                     <summary aria-label="Sohbet seçenekleri">⋮</summary>
@@ -323,6 +323,7 @@
             let selecting = false;
             let bulkBusy = false;
             let ownShowLastSeen = showLastSeen.checked;
+            let settingsVersion = 0;
 
             function closeMenu() { menu.open = false; }
             document.addEventListener('click', event => { if (!menu.contains(event.target)) closeMenu(); });
@@ -370,6 +371,48 @@
                 body.append('__RequestVerificationToken', form.querySelector('[name="__RequestVerificationToken"]').value);
                 return body;
             }
+            const presenceUrl = lastSeen.dataset.presenceUrl;
+            const presenceTab = crypto.randomUUID();
+            let presenceSequence = 0;
+            let presenceVisible = false;
+            let heartbeatTimer;
+            function sendPresence(visible) {
+                const body = actionBody();
+                body.append('tabId', presenceTab);
+                body.append('sequence', String(++presenceSequence));
+                body.append('visible', String(visible));
+                body.append('eventTimeMs', String(Math.trunc(Date.now() + serverOffset)));
+                fetch(presenceUrl, {
+                    method: 'POST', body, credentials: 'same-origin', redirect: 'error', keepalive: !visible
+                }).catch(() => {});
+            }
+            function heartbeat() {
+                if (!presenceVisible || document.hidden || stopped) return;
+                sendPresence(true);
+                heartbeatTimer = setTimeout(heartbeat, 3000);
+            }
+            function setPresenceVisible(visible) {
+                if (visible === presenceVisible) return;
+                presenceVisible = visible;
+                clearTimeout(heartbeatTimer);
+                if (visible) heartbeat();
+                else sendPresence(false);
+            }
+            document.addEventListener('visibilitychange', () => {
+                setPresenceVisible(!document.hidden);
+                if (!document.hidden) refresh();
+            });
+            window.addEventListener('pagehide', () => setPresenceVisible(false));
+            window.addEventListener('pageshow', event => {
+                setPresenceVisible(!document.hidden);
+                if (event.persisted && !document.hidden) refresh();
+            });
+            window.addEventListener('online', () => {
+                if (!presenceVisible || document.hidden || stopped) return;
+                clearTimeout(heartbeatTimer);
+                heartbeat();
+                refresh();
+            });
             let typingQueue = Promise.resolve();
             let typingActive = false;
             let lastTypingSent = -Infinity;
@@ -479,22 +522,26 @@
                 const body = actionBody(); body.append('showLastSeen', String(showLastSeen.checked));
                 try {
                     const result = await postControl(root.dataset.settingsUrl, body);
+                    settingsVersion++;
                     ownShowLastSeen = result.showLastSeen;
+                    updateLastSeen();
                     settings.close(); await refresh();
                 } catch (error) { settingsStatus.textContent = error.message; }
                 finally { saveSettings.disabled = false; }
             });
-            function updateLastSeen(value) {
-                lastSeen.hidden = !value;
+            function updateLastSeen(online, value) {
+                lastSeen.hidden = !online && !value;
                 lastSeen.textContent = '';
+                if (online) { lastSeen.textContent = 'Çevrimiçi'; return; }
                 if (!value) return;
                 const date = new Date(value);
                 const now = new Date(Date.now() + serverOffset);
-                if (now - date <= 45000) { lastSeen.textContent = 'Çevrimiçi'; return; }
                 const day = date.toDateString() === now.toDateString() ? 'bugün' : date.toLocaleDateString('tr-TR');
                 lastSeen.textContent = 'Son görülme ' + day + ' ' + clock.format(date);
             }
-            updateLastSeen(lastSeen.dataset.at);
+            updateLastSeen(lastSeen.dataset.online === 'true', lastSeen.dataset.at);
+            lastSeen.removeAttribute('data-at');
+            lastSeen.removeAttribute('data-online');
             function createDeleteMenu(isOwn) {
                 const menu = document.createElement('details');
                 menu.className = 'message-actions';
@@ -802,6 +849,7 @@
                 if (stopped || document.hidden) return;
                 try {
                     const pollStarted = performance.now();
+                    const requestSettingsVersion = settingsVersion;
                     const response = await fetch(root.dataset.messagesUrl, { cache: 'no-store', credentials: 'same-origin', redirect: 'error' });
                     if (response.status === 401 || response.status === 403) {
                         stopped = true;
@@ -814,11 +862,14 @@
                     const payload = await response.json();
                     serverOffset = Date.parse(payload.serverNowUtc) - Date.now();
                     updateMessages(payload.messages);
-                    ownShowLastSeen = payload.presence.showLastSeen;
-                    updateLastSeen(payload.presence.otherLastSeenAtUtc);
+                    if (requestSettingsVersion === settingsVersion) {
+                        ownShowLastSeen = payload.presence.showLastSeen;
+                        updateLastSeen(payload.presence.peer?.online, payload.presence.peer?.lastSeenAtUtc);
+                    }
                     updateTyping(payload.presence.otherTyping, Math.max(0, payload.presence.otherTypingRemainingMs - (performance.now() - pollStarted)));
                     pollStatus.textContent = '';
                 } catch {
+                    updateLastSeen();
                     pollStatus.textContent = 'Mesajlar yenilenemedi. Yeniden denenecek.';
                 }
             }
@@ -995,6 +1046,7 @@
                 }
             });
             updateButton();
+            setPresenceVisible(!document.hidden);
             poll();
         })();
     </script>
