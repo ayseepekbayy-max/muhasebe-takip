@@ -1,4 +1,5 @@
 @page
+@using MuhasebeTakip2.App.Pages.Faturalar
 @using MuhasebeTakip2.App.Models
 @model MuhasebeTakip2.App.Pages.Kasa.HesaplarModel
 @{ ViewData["Title"] = "Kasa ve Banka Hesapları"; }
@@ -9,16 +10,16 @@
     </section>
     @if (!string.IsNullOrWhiteSpace(Model.Hata)) { <div class="app-alert app-alert-danger" role="alert">@Model.Hata</div> }
     <section class="metric-grid metric-grid-three">
-        <article class="metric-card"><span>Nakit Toplamı</span><strong>@Model.Hesaplar.Where(x => x.Hesap.Tur == KasaHesapTuru.Nakit).Sum(x => x.Bakiye).ToString("N2") ₺</strong></article>
-        <article class="metric-card"><span>Banka Toplamı</span><strong>@Model.Hesaplar.Where(x => x.Hesap.Tur == KasaHesapTuru.Banka).Sum(x => x.Bakiye).ToString("N2") ₺</strong></article>
-        <article class="metric-card"><span>Genel Toplam</span><strong>@Model.ToplamBakiye.ToString("N2") ₺</strong></article>
+        <article class="metric-card"><span>Nakit Toplamı</span><strong>@FaturaGorunum.Para(Model.Hesaplar.Where(x => x.Hesap.Tur == KasaHesapTuru.Nakit).Sum(x => x.Bakiye))</strong></article>
+        <article class="metric-card"><span>Banka Toplamı</span><strong>@FaturaGorunum.Para(Model.Hesaplar.Where(x => x.Hesap.Tur == KasaHesapTuru.Banka).Sum(x => x.Bakiye))</strong></article>
+        <article class="metric-card"><span>Genel Toplam</span><strong>@FaturaGorunum.Para(Model.ToplamBakiye)</strong></article>
     </section>
-    @if (Model.AtanmamisHareketSayisi > 0) { <div class="app-alert">Hesap atanmamış @Model.AtanmamisHareketSayisi eski hareket: @Model.AtanmamisBakiye.ToString("N2") ₺. Genel toplama dahildir. Hareketler ekranından hesap seçerek düzenleyebilirsiniz.</div> }
+    @if (Model.AtanmamisHareketSayisi > 0) { <div class="app-alert">Hesap atanmamış @Model.AtanmamisHareketSayisi eski hareket: @FaturaGorunum.Para(Model.AtanmamisBakiye). Genel toplama dahildir. Hareketler ekranından hesap seçerek düzenleyebilirsiniz.</div> }
     <section class="dashboard-panel">
         <h2>Hesap Bakiyeleri</h2><p>Pasif hesapların bakiyeleri de toplamda korunur. Pasif hesaba yeni hareket eklenmez.</p>
         <div class="table-wrap"><table class="modern-table"><thead><tr><th>Hesap</th><th>Tür</th><th>Açılış</th><th>Bakiye</th><th>Durum</th><th>İşlem</th></tr></thead><tbody>
         @foreach (var row in Model.Hesaplar) {
-            <tr><td>@row.Hesap.Ad</td><td>@(row.Hesap.Tur == KasaHesapTuru.Nakit ? "Nakit" : "Banka")</td><td>@row.Hesap.AcilisBakiyesi.ToString("N2") ₺</td><td>@row.Bakiye.ToString("N2") ₺</td><td>@(row.Hesap.AktifMi ? "Aktif" : "Pasif")</td><td><form method="post" asp-page-handler="Aktiflik"><partial name="/Pages/Kasa/_ContextStamp.cshtml" /><input type="hidden" name="id" value="@row.Hesap.Id"/><button class="btn btn-outline-dark btn-sm">@(row.Hesap.AktifMi ? "Pasife Al" : "Aktifleştir")</button></form></td></tr>
+            <tr><td>@row.Hesap.Ad</td><td>@(row.Hesap.Tur == KasaHesapTuru.Nakit ? "Nakit" : "Banka")</td><td>@FaturaGorunum.Para(row.Hesap.AcilisBakiyesi)</td><td>@FaturaGorunum.Para(row.Bakiye)</td><td>@(row.Hesap.AktifMi ? "Aktif" : "Pasif")</td><td><form method="post" asp-page-handler="Aktiflik"><partial name="/Pages/Kasa/_ContextStamp.cshtml" /><input type="hidden" name="id" value="@row.Hesap.Id"/><button class="btn btn-outline-dark btn-sm">@(row.Hesap.AktifMi ? "Pasife Al" : "Aktifleştir")</button></form></td></tr>
         }
         @if (Model.Hesaplar.Count == 0) { <tr><td colspan="6">Önce aşağıdan nakit kasa veya banka hesabı ekleyin.</td></tr> }
         </tbody></table></div>
@@ -42,7 +43,7 @@
         </form>
     </section>
     <section class="dashboard-panel"><h2>Son 100 Transfer</h2><div class="table-wrap"><table class="modern-table"><thead><tr><th>Tarih</th><th>Kaynak</th><th>Hedef</th><th>Tutar</th><th>Açıklama</th><th>İşlem</th></tr></thead><tbody>
-    @foreach (var t in Model.Transferler) { <tr><td>@t.Tarih.ToString("dd.MM.yyyy")</td><td>@t.KaynakHesap?.Ad</td><td>@t.HedefHesap?.Ad</td><td>@t.Tutar.ToString("N2") ₺</td><td>@t.Aciklama</td><td><form method="post" asp-page-handler="TransferSil" onsubmit="return confirm('Transfer iki hesaptan birlikte kaldırılacak. Devam edilsin mi?');"><partial name="/Pages/Kasa/_ContextStamp.cshtml" /><input type="hidden" name="id" value="@t.Id"/><button class="btn btn-outline-danger btn-sm">Sil</button></form></td></tr> }
+    @foreach (var t in Model.Transferler) { <tr><td>@t.Tarih.ToString("dd.MM.yyyy")</td><td>@t.KaynakHesap?.Ad</td><td>@t.HedefHesap?.Ad</td><td>@FaturaGorunum.Para(t.Tutar)</td><td>@t.Aciklama</td><td><form method="post" asp-page-handler="TransferSil" onsubmit="return confirm('Transfer iki hesaptan birlikte kaldırılacak. Devam edilsin mi?');"><partial name="/Pages/Kasa/_ContextStamp.cshtml" /><input type="hidden" name="id" value="@t.Id"/><button class="btn btn-outline-danger btn-sm">Sil</button></form></td></tr> }
     @if (Model.Transferler.Count == 0) { <tr><td colspan="6">Henüz transfer yok.</td></tr> }
     </tbody></table></div></section>
 </div>

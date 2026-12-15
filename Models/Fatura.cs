@@ -27,6 +27,13 @@ public class Fatura
     public CariKart? CariKart { get; set; }
 
     public string FaturaNo { get; set; } = "";
+    public int? SistemKayitNo { get; set; }
+    public string? TedarikciFaturaNo { get; set; }
+    public bool ResmiElektronikMi { get; set; }
+
+    [NotMapped]
+    public string? GorunenTedarikciFaturaNo => TedarikciFaturaNo
+        ?? (Tip == FaturaTipi.Alis && SistemKayitNo == null && !ResmiElektronikMi ? FaturaNo : null);
 
     public FaturaTipi Tip { get; set; } = FaturaTipi.Satis;
 

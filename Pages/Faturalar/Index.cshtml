@@ -1,8 +1,26 @@
 @page
 @using MuhasebeTakip2.App.Models
+@using System.Globalization
+@using MuhasebeTakip2.App.Services
+@using MuhasebeTakip2.App.Pages.Faturalar
 @model MuhasebeTakip2.App.Pages.Faturalar.IndexModel
 @{
+    var saltOkunur = SwitchedAccountingBoundary.IsViewingAnotherCompany(ViewContext.HttpContext);
     ViewData["Title"] = "Faturalar";
+    var filtreler = new Dictionary<string, string>
+    {
+        ["FiltreBaslangicTarihi"] = Model.FiltreBaslangicTarihi?.ToString("yyyy-MM-dd") ?? "",
+        ["FiltreBitisTarihi"] = Model.FiltreBitisTarihi?.ToString("yyyy-MM-dd") ?? "",
+        ["FiltreCariId"] = Model.FiltreCariId?.ToString() ?? "",
+        ["FiltreDurum"] = Model.FiltreDurum?.ToString() ?? "",
+        ["FiltreFaturaNo"] = Model.FiltreFaturaNo ?? "",
+        ["Arama"] = Model.Arama ?? ""
+    };
+    var bugun = DateTime.UtcNow.ToString("yyyy-MM-dd");
+    var sekmeler = new (FaturaTipi? Tip, string Ad)[]
+    {
+        (null, "Tüm Faturalar"), (FaturaTipi.Satis, "Satış"), (FaturaTipi.Alis, "Alış")
+    };
 }
 
 <div class="app-page">
@@ -15,13 +33,10 @@
         <div class="app-page-actions">
             <a class="btn btn-outline-success"
                asp-page-handler="DisaAktar"
-               asp-route-FiltreBaslangicTarihi="@Model.FiltreBaslangicTarihi?.ToString("yyyy-MM-dd")"
-               asp-route-FiltreBitisTarihi="@Model.FiltreBitisTarihi?.ToString("yyyy-MM-dd")"
-               asp-route-FiltreCariId="@Model.FiltreCariId"
-               asp-route-FiltreDurum="@Model.FiltreDurum"
-               asp-route-FiltreFaturaNo="@Model.FiltreFaturaNo">Excel İndir</a>
+               asp-all-route-data="filtreler" asp-route-Tip="@Model.Tip">Excel İndir</a>
             <a class="btn btn-outline-dark" href="/Kasa/Hareketler">Kasa Hareketleri</a>
             <a class="btn btn-outline-dark" href="/CariKartlar">Cari Kartlar</a>
+            @if (!saltOkunur) { <a class="btn btn-primary" asp-page="./Yeni">+ Yeni Fatura</a> }
         </div>
     </section>
 
@@ -43,172 +58,175 @@
         </div>
     }
 
-    <section class="metric-grid">
-        <article class="metric-card metric-card-positive"><span>Satış Faturaları</span><strong>@Model.ToplamSatis.ToString("N2")</strong></article>
-        <article class="metric-card metric-card-negative"><span>Alış Faturaları</span><strong>@Model.ToplamAlis.ToString("N2")</strong></article>
-        <article class="metric-card"><span>Bekleyen Tahsilat</span><strong>@Model.BekleyenTahsilat.ToString("N2")</strong></article>
-        <article class="metric-card metric-card-negative"><span>Bekleyen Ödeme</span><strong>@Model.BekleyenOdeme.ToString("N2")</strong></article>
-    </section>
-
-    <section class="app-form-panel" id="yeniFatura">
-        <div class="panel-title-row">
-            <div>
-                <h2>Yeni Fatura</h2>
-                <p>Aynı faturaya birden fazla ürün veya hizmet kalemi ekleyebilirsiniz.</p>
-            </div>
-        </div>
-        <form method="post" asp-page-handler="Ekle" class="app-form-grid invoice-form-grid">
-            <partial name="~/Pages/Shared/_AccountingContextStamp.cshtml" />
-            <div class="form-field form-field-wide">
-                <label asp-for="Yeni.CariKartId">Cari</label>
-                <select asp-for="Yeni.CariKartId">
-                    <option value="0">Cari seçin</option>
-                    @foreach (var cari in Model.Cariler)
-                    {
-                        <option value="@cari.Id">@cari.Unvan (@cari.Tip.Metin())</option>
-                    }
-                </select>
-            </div>
-            <div class="form-field">
-                <label asp-for="Yeni.Tip">Fatura Tipi</label>
-                <select asp-for="Yeni.Tip">
-                    <option value="@FaturaTipi.Satis">Satış</option>
-                    <option value="@FaturaTipi.Alis">Alış</option>
-                </select>
-            </div>
-            <div class="form-field">
-                <label asp-for="Yeni.FaturaNo">Fatura No</label>
-                <input asp-for="Yeni.FaturaNo" placeholder="Boşsa otomatik: @Model.NumaraAyari.SiradakiOrnek" />
-            </div>
-            <div class="form-field"><label asp-for="Yeni.Tarih">Tarih</label><input asp-for="Yeni.Tarih" type="date" /></div>
-            <div class="form-field"><label asp-for="Yeni.VadeTarihi">Vade</label><input asp-for="Yeni.VadeTarihi" type="date" /></div>
-
-            <div class="invoice-lines-panel">
-                <div class="invoice-lines-header">
-                    <div><h3>Fatura Kalemleri</h3><p>Her satır ayrı ürün/hizmet olarak hesaplanır.</p></div>
-                    <button type="button" class="btn btn-outline-primary btn-sm" id="addInvoiceLine">Kalem Ekle</button>
-                </div>
-                <div class="table-wrap">
-                    <table class="modern-table invoice-lines-table">
-                        <thead><tr><th>Kalem Açıklaması</th><th>Miktar</th><th>Birim Fiyat</th><th>KDV %</th><th>İşlem</th></tr></thead>
-                        <tbody id="invoiceLinesBody">
-                            @for (var i = 0; i < Model.Yeni.Kalemler.Count; i++)
-                            {
-                                <tr class="invoice-line-row">
-                                    <td><input name="Yeni.Kalemler[@i].Aciklama" value="@Model.Yeni.Kalemler[i].Aciklama" placeholder="Ürün/hizmet açıklaması" /></td>
-                                    <td><input name="Yeni.Kalemler[@i].Miktar" value="@Model.Yeni.Kalemler[i].Miktar.ToString("0.##")" type="number" step="0.01" min="0" /></td>
-                                    <td><input name="Yeni.Kalemler[@i].BirimFiyat" value="@Model.Yeni.Kalemler[i].BirimFiyat.ToString("0.##")" type="number" step="0.01" min="0" /></td>
-                                    <td><input name="Yeni.Kalemler[@i].KdvOrani" value="@Model.Yeni.Kalemler[i].KdvOrani.ToString("0.##")" type="number" step="0.01" min="0" /></td>
-                                    <td><button type="button" class="btn btn-outline-danger btn-sm remove-invoice-line">Sil</button></td>
-                                </tr>
-                            }
-                        </tbody>
-                    </table>
-                </div>
-            </div>
-            <div class="form-field form-field-wide"><label asp-for="Yeni.Aciklama">Not</label><input asp-for="Yeni.Aciklama" placeholder="Opsiyonel açıklama" /></div>
-            <div class="form-actions-row"><button type="submit" class="btn btn-primary">Fatura Oluştur</button></div>
-        </form>
-    </section>
-
-    <section class="app-filter-bar">
-        <form method="get" class="app-form-grid">
-            <div class="form-field">
-                <label asp-for="FiltreBaslangicTarihi">Başlangıç Tarihi</label>
-                <input asp-for="FiltreBaslangicTarihi" type="date" />
-            </div>
-            <div class="form-field">
-                <label asp-for="FiltreBitisTarihi">Bitiş Tarihi</label>
-                <input asp-for="FiltreBitisTarihi" type="date" />
-            </div>
-            <div class="form-field">
-                <label asp-for="FiltreCariId">Cari / Müşteri</label>
-                <select asp-for="FiltreCariId">
-                    <option value="">Tümü</option>
-                    @foreach (var cari in Model.Cariler)
-                    {
-                        <option value="@cari.Id">@cari.Unvan</option>
-                    }
-                </select>
-            </div>
-            <div class="form-field">
-                <label asp-for="FiltreDurum">Durum</label>
-                <select asp-for="FiltreDurum">
-                    <option value="">Tümü</option>
-                    @foreach (var durum in Enum.GetValues<FaturaDurumu>())
-                    {
-                        <option value="@durum">@durum.Metin()</option>
-                    }
-                </select>
-            </div>
-            <div class="form-field">
-                <label asp-for="FiltreFaturaNo">Fatura No</label>
-                <input asp-for="FiltreFaturaNo" placeholder="Fatura numarası" />
-            </div>
-            <div class="form-actions-row">
-                <button type="submit" class="btn btn-primary">Filtrele</button>
-                <a class="btn btn-outline-dark" href="/Faturalar">Temizle</a>
-            </div>
-        </form>
+    <section class="metric-grid invoice-metrics">
+        <article class="metric-card metric-card-positive"><span>Satış Faturaları</span><strong>@FaturaGorunum.Para(Model.ToplamSatis)</strong></article>
+        <article class="metric-card metric-card-negative"><span>Alış Faturaları</span><strong>@FaturaGorunum.Para(Model.ToplamAlis)</strong></article>
+        <article class="metric-card"><span>Bekleyen Tahsilat</span><strong>@FaturaGorunum.Para(Model.BekleyenTahsilat)</strong></article>
+        <article class="metric-card metric-card-negative"><span>Bekleyen Ödeme</span><strong>@FaturaGorunum.Para(Model.BekleyenOdeme)</strong></article>
     </section>
 
     <section class="dashboard-panel">
         <div class="panel-title-row"><div><h2>Fatura Listesi</h2><p>@Model.Faturalar.Count kayıt</p></div></div>
-        <div class="table-wrap">
+        <nav class="nav nav-tabs invoice-tabs" aria-label="Fatura tipi">
+            @foreach (var sekme in sekmeler)
+            {
+                var aktif = Model.Tip == sekme.Tip;
+                <a class="nav-link @(aktif ? "active" : null)" aria-current="@(aktif ? "page" : null)"
+                   asp-page="./Index" asp-all-route-data="filtreler" asp-route-Tip="@sekme.Tip">@sekme.Ad</a>
+            }
+        </nav>
+        <form method="get" class="invoice-list-filter">
+            <input type="hidden" asp-for="Tip" />
+            <div class="invoice-search">
+                <div class="form-field">
+                    <label asp-for="Arama">Fatura ara</label>
+                    <input asp-for="Arama" type="search" placeholder="Fatura numarası, tedarikçi numarası veya cari adı" />
+                </div>
+                <button type="submit" class="btn btn-primary">Ara</button>
+            </div>
+            <details class="app-filter-bar invoice-details-filter" open="@Model.DetayliFiltreVar">
+                <summary>Detaylı Filtreler</summary>
+                <div class="app-form-grid">
+                    <div class="form-field">
+                        <label asp-for="FiltreBaslangicTarihi">Başlangıç Tarihi</label>
+                        <input asp-for="FiltreBaslangicTarihi" type="date" />
+                    </div>
+                    <div class="form-field">
+                        <label asp-for="FiltreBitisTarihi">Bitiş Tarihi</label>
+                        <input asp-for="FiltreBitisTarihi" type="date" />
+                    </div>
+                    <div class="form-field">
+                        <label asp-for="FiltreCariId">Cari / Müşteri</label>
+                        <select asp-for="FiltreCariId">
+                            <option value="">Tümü</option>
+                            @foreach (var cari in Model.Cariler)
+                            {
+                                <option value="@cari.Id">@cari.Unvan</option>
+                            }
+                        </select>
+                    </div>
+                    <div class="form-field">
+                        <label asp-for="FiltreDurum">Durum</label>
+                        <select asp-for="FiltreDurum">
+                            <option value="">Tümü</option>
+                            @foreach (var durum in Enum.GetValues<FaturaDurumu>())
+                            {
+                                <option value="@durum">@durum.Metin()</option>
+                            }
+                        </select>
+                    </div>
+                    <div class="form-field">
+                        <label asp-for="FiltreFaturaNo">Fatura No</label>
+                        <input asp-for="FiltreFaturaNo" placeholder="Fatura numarası" />
+                    </div>
+                    <div class="form-actions-row">
+                        <button type="submit" class="btn btn-primary">Filtrele</button>
+                        <a class="btn btn-outline-dark" asp-page="./Index" asp-route-Tip="@Model.Tip">Temizle</a>
+                    </div>
+                </div>
+            </details>
+        </form>
+        <div class="table-wrap invoice-list-wrap">
             <table class="modern-table invoice-table">
                 <thead><tr><th>Tarih</th><th>No</th><th>Tip</th><th>Cari</th><th>Kalem</th><th>Toplam</th><th>Ödenen</th><th>Kalan</th><th>Durum</th><th>Tahsilat / Ödeme</th><th>İşlem</th></tr></thead>
                 <tbody>
                     @if (Model.Faturalar.Count == 0)
                     {
-                        <tr><td colspan="11" class="empty-row">Henüz fatura yok.</td></tr>
+                        <tr><td colspan="11" class="empty-row">Eşleşen fatura bulunamadı.</td></tr>
                     }
                     else
                     {
                         @foreach (var fatura in Model.Faturalar)
                         {
                             var satisMi = fatura.Tip == FaturaTipi.Satis;
-                            var tamamlandiMi = fatura.Durum is FaturaDurumu.Odendi or FaturaDurumu.Iptal;
+                            var islemYapilabilir = !saltOkunur && MuhasebeTakip2.App.Pages.Faturalar.IndexModel.OdemeYapilabilir(fatura);
                             <tr class="invoice-row">
                                 <td>@fatura.Tarih.ToString("dd.MM.yyyy")</td>
-                                <td><strong>@fatura.FaturaNo</strong></td>
+                                <td>
+                                    <strong>@fatura.FaturaNo</strong>
+                                    @if (fatura.SistemKayitNo != null && fatura.TedarikciFaturaNo != null)
+                                    {
+                                        <small class="invoice-supplier-number">Tedarikçi: @fatura.TedarikciFaturaNo</small>
+                                    }
+                                </td>
                                 <td><span class="status-pill @(satisMi ? "status-pill-income" : "status-pill-expense")">@(satisMi ? "Satış" : "Alış")</span></td>
                                 <td>@(fatura.CariKart?.Unvan ?? "-")</td>
                                 <td>@fatura.Kalemler.Count</td>
-                                <td class="amount-cell">@fatura.GenelToplam.ToString("N2")</td>
-                                <td>@fatura.OdenenToplam.ToString("N2")</td>
-                                <td class="amount-cell @(fatura.Durum == FaturaDurumu.Odendi ? "amount-income" : "amount-expense")">@Math.Max(0, fatura.KalanTutar).ToString("N2")</td>
+                                <td class="amount-cell">@FaturaGorunum.Para(fatura.GenelToplam)</td>
+                                <td>@FaturaGorunum.Para(fatura.OdenenToplam)</td>
+                                <td class="amount-cell @(fatura.Durum == FaturaDurumu.Odendi ? "amount-income" : "amount-expense")">@FaturaGorunum.Para(Math.Max(0, fatura.KalanTutar))</td>
                                 <td><span class="status-pill @fatura.Durum.CssSinifi()">@fatura.Durum.Metin()</span></td>
                                 <td>
-                                    @if (tamamlandiMi)
+                                    @if (islemYapilabilir)
                                     {
-                                        <span class="text-muted">@(fatura.Durum == FaturaDurumu.Iptal ? "İptal edildi" : "Tamamlandı")</span>
+                                        <button type="button" class="btn btn-outline-primary btn-sm invoice-pay-toggle"
+                                                aria-controls="invoicePaymentRow" aria-expanded="false"
+                                                data-id="@fatura.Id" data-request="@Guid.NewGuid()"
+                                                data-number="@fatura.FaturaNo" data-customer="@(fatura.CariKart?.Unvan ?? "—")"
+                                                data-total="@FaturaGorunum.Para(fatura.GenelToplam)" data-paid="@FaturaGorunum.Para(fatura.OdenenToplam)"
+                                                data-balance="@FaturaGorunum.Para(fatura.KalanTutar)"
+                                                data-amount="@fatura.KalanTutar.ToString(CultureInfo.InvariantCulture)">@(satisMi ? "Tahsil Et" : "Ödeme Yap")</button>
                                     }
                                     else
                                     {
-                                        <form method="post" asp-page-handler="Odeme" class="invoice-payment-form">
-                                            <partial name="~/Pages/Shared/_AccountingContextStamp.cshtml" />
-                                            <input type="hidden" asp-for="Odeme.FaturaId" value="@fatura.Id" />
-                                            <input asp-for="Odeme.Tutar" type="number" step="0.01" min="0" max="@fatura.KalanTutar" placeholder="Tutar" />
-                                            <select asp-for="Odeme.KasaHesapId" asp-items="Model.HesapSecenekleri" aria-label="Ödemenin hesabı" required></select>
-                                            <input asp-for="Odeme.Tarih" type="date" value="@DateTime.UtcNow.ToString("yyyy-MM-dd")" />
-                                            <button type="submit" class="btn btn-outline-primary btn-sm">@(satisMi ? "Tahsil Et" : "Öde")</button>
-                                        </form>
+                                        <span class="text-muted">@(fatura.Durum == FaturaDurumu.Iptal ? "İptal edildi" : "Tamamlandı")</span>
                                     }
                                 </td>
                                 <td>
-                                    <div class="invoice-action-stack">
+                                    <details class="invoice-row-menu">
+                                        <summary class="btn btn-outline-dark btn-sm" aria-label="@fatura.FaturaNo numaralı fatura işlemleri">⋯</summary>
+                                        <div class="invoice-action-stack">
                                         <a class="btn btn-outline-primary btn-sm" asp-page="/Faturalar/Detay" asp-route-id="@fatura.Id">Detay</a>
                                         <a class="btn btn-outline-dark btn-sm" asp-page="/Faturalar/Duzenle" asp-route-id="@fatura.Id">Düzenle</a>
+                                        @if (!saltOkunur)
+                                        {
                                         <form method="post" asp-page-handler="Sil" class="inline-form" onsubmit="return confirm('Bu fatura silinecek. Daha önce kasaya işlenen tahsilat/ödeme hareketleri silinmez. Devam edilsin mi?');">
                                             <partial name="~/Pages/Shared/_AccountingContextStamp.cshtml" />
                                             <input type="hidden" name="id" value="@fatura.Id" />
                                             <button type="submit" formnovalidate class="btn btn-outline-danger btn-sm">Sil</button>
                                         </form>
-                                    </div>
+                                        }
+                                        </div>
+                                    </details>
                                 </td>
                             </tr>
                         }
                     }
+                    <tr id="invoicePaymentRow" hidden data-reopen="@((int?)null)" data-date="@bugun">
+                        <td colspan="11">
+                            <form method="post" asp-page-handler="Odeme" asp-all-route-data="filtreler" asp-route-Tip="@Model.Tip"
+                                  id="invoicePaymentForm" class="invoice-payment-editor">
+                                <partial name="~/Pages/Shared/_AccountingContextStamp.cshtml" />
+                                <input asp-for="Odeme.FaturaId" type="hidden" />
+                                <input asp-for="Odeme.IstekId" type="hidden" />
+                                <dl class="invoice-payment-summary">
+                                    <div><dt>Fatura No</dt><dd data-payment-value="number"></dd></div>
+                                    <div><dt>Cari</dt><dd data-payment-value="customer"></dd></div>
+                                    <div><dt>Toplam</dt><dd data-payment-value="total"></dd></div>
+                                    <div><dt>Ödenen</dt><dd data-payment-value="paid"></dd></div>
+                                    <div><dt>Kalan</dt><dd data-payment-value="balance"></dd></div>
+                                </dl>
+                                <div class="invoice-payment-fields">
+                                    <div class="form-field">
+                                        <label asp-for="Odeme.Tutar">İşlem Tutarı</label>
+                                        <input asp-for="Odeme.Tutar" type="number" step="0.01" min="0.01" required />
+                                    </div>
+                                    <div class="form-field">
+                                        <label asp-for="Odeme.KasaHesapId">Kasa/Banka Hesabı</label>
+                                        <select asp-for="Odeme.KasaHesapId" asp-items="Model.HesapSecenekleri" required></select>
+                                    </div>
+                                    <div class="form-field">
+                                        <label asp-for="Odeme.Tarih">İşlem Tarihi</label>
+                                        <input asp-for="Odeme.Tarih" type="date" required />
+                                    </div>
+                                    <div class="form-actions-row">
+                                        <button type="submit" class="btn btn-primary btn-sm">Kaydet</button>
+                                        <button type="button" class="btn btn-outline-dark btn-sm" id="cancelInvoicePayment">Vazgeç</button>
+                                    </div>
+                                </div>
+                            </form>
+                        </td>
+                    </tr>
                 </tbody>
             </table>
         </div>
@@ -216,36 +234,5 @@
 </div>
 
 @section Scripts {
-    <script>
-        function reindexInvoiceLines() {
-            document.querySelectorAll('#invoiceLinesBody .invoice-line-row').forEach(function (row, index) {
-                row.querySelectorAll('input').forEach(function (input) {
-                    input.name = input.name.replace(/Yeni\.Kalemler\[\d+\]/, 'Yeni.Kalemler[' + index + ']');
-                });
-            });
-        }
-
-        document.getElementById('addInvoiceLine')?.addEventListener('click', function () {
-            const body = document.getElementById('invoiceLinesBody');
-            const index = body.querySelectorAll('.invoice-line-row').length;
-            const row = document.createElement('tr');
-            row.className = 'invoice-line-row';
-            row.innerHTML = `
-                <td><input name="Yeni.Kalemler[${index}].Aciklama" placeholder="Ürün/hizmet açıklaması" /></td>
-                <td><input name="Yeni.Kalemler[${index}].Miktar" type="number" step="0.01" min="0" value="1" /></td>
-                <td><input name="Yeni.Kalemler[${index}].BirimFiyat" type="number" step="0.01" min="0" /></td>
-                <td><input name="Yeni.Kalemler[${index}].KdvOrani" type="number" step="0.01" min="0" value="20" /></td>
-                <td><button type="button" class="btn btn-outline-danger btn-sm remove-invoice-line">Sil</button></td>`;
-            body.appendChild(row);
-        });
-
-        document.getElementById('invoiceLinesBody')?.addEventListener('click', function (event) {
-            const button = event.target.closest('.remove-invoice-line');
-            if (!button) return;
-            const rows = document.querySelectorAll('#invoiceLinesBody .invoice-line-row');
-            if (rows.length <= 1) return;
-            button.closest('tr').remove();
-            reindexInvoiceLines();
-        });
-    </script>
+    <script src="~/js/invoice-payments.js" asp-append-version="true"></script>
 }

@@ -1,4 +1,5 @@
 @page
+@using MuhasebeTakip2.App.Pages.Faturalar
 @using MuhasebeTakip2.App.Models
 @model MuhasebeTakip2.App.Pages.IndexModel
 @{
@@ -78,32 +79,32 @@
     <section class="dashboard-metric-grid">
         <article class="metric-card metric-card-positive">
             <span>Bugünkü Kasa Girişi</span>
-            <strong>@Model.BugunGiris.ToString("N2") TL</strong>
+            <strong>@FaturaGorunum.Para(Model.BugunGiris)</strong>
         </article>
 
         <article class="metric-card metric-card-negative">
             <span>Bugünkü Kasa Çıkışı</span>
-            <strong>@Model.BugunCikis.ToString("N2") TL</strong>
+            <strong>@FaturaGorunum.Para(Model.BugunCikis)</strong>
         </article>
 
         <article class="metric-card metric-card-positive">
             <span>Bu Ay Gelir</span>
-            <strong>@Model.BuAyGiris.ToString("N2") TL</strong>
+            <strong>@FaturaGorunum.Para(Model.BuAyGiris)</strong>
         </article>
 
         <article class="metric-card metric-card-negative">
             <span>Bu Ay Gider</span>
-            <strong>@Model.BuAyCikis.ToString("N2") TL</strong>
+            <strong>@FaturaGorunum.Para(Model.BuAyCikis)</strong>
         </article>
 
         <article class="metric-card metric-card-warning">
             <span>Bekleyen Faturalar</span>
-            <strong>@Model.BekleyenFaturaToplami.ToString("N2") TL</strong>
+            <strong>@FaturaGorunum.Para(Model.BekleyenFaturaToplami)</strong>
         </article>
 
         <article class="metric-card metric-card-positive">
             <span>Ödenmiş Faturalar</span>
-            <strong>@Model.OdenmisFaturaToplami.ToString("N2") TL</strong>
+            <strong>@FaturaGorunum.Para(Model.OdenmisFaturaToplami)</strong>
         </article>
 
         <article class="metric-card metric-card-negative">
@@ -160,7 +161,7 @@
 
                 <div class="balance-card">
                     <span>Nakit + Banka Bakiyesi</span>
-                    <strong class="dashboard-card-balance">@Model.KasaBakiye.ToString("N2") TL</strong>
+                    <strong class="dashboard-card-balance">@FaturaGorunum.Para(Model.KasaBakiye)</strong>
                 </div>
 
                 <div class="summary-grid">
@@ -257,15 +258,22 @@
                                                 @(girisMi ? "Giriş" : "Çıkış")
                                             </span>
                                         </td>
-                                        <td class="amount-cell @(girisMi ? "amount-income" : "amount-expense")">@h.Tutar.ToString("N2")</td>
+                                        <td class="amount-cell @(girisMi ? "amount-income" : "amount-expense")">@FaturaGorunum.Para(h.Tutar)</td>
                                         <td>@(h.CariKart?.Unvan ?? "-")</td>
                                         <td>@h.Aciklama</td>
                                         <td>
+                                    @if (h.FaturaId is { } faturaId)
+                                    {
+                                        <a class="btn btn-outline-primary btn-sm" asp-page="/Faturalar/Detay" asp-route-id="@faturaId">Faturaya Git</a>
+                                    }
+                                    else
+                                    {
                                             <form method="post" asp-page-handler="Sil" class="inline-form"
                                                   onsubmit="return confirm('Bu kasa hareketi silinecek. Yine de silmek istiyor musunuz?');"><partial name="/Pages/Kasa/_ContextStamp.cshtml" />
                                                 <input type="hidden" name="id" value="@h.Id" />
                                                 <button type="submit" formnovalidate class="btn btn-outline-danger btn-sm">Sil</button>
                                             </form>
+                                    }
                                         </td>
                                     </tr>
                                 }

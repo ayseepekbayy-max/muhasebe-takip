@@ -35,8 +35,8 @@ public class DetayModel : PageModel
     [BindProperty]
     public IFormFile? EkDosya { get; set; }
 
-    [BindProperty]
-    public DurumGuncelleForm DurumForm { get; set; } = new();
+    public bool OdemeHareketleriMutabik { get; private set; }
+    public const string MutabakatUyarisi = "Faturanın ödenen tutarı ile bağlı kasa hareketleri uyuşmuyor. Ödeme düzenleme ve iptal kapalı.";
 
     public async Task<IActionResult> OnGetAsync([FromRoute] int id)
     {
@@ -54,130 +54,70 @@ public class DetayModel : PageModel
         return Page();
     }
 
-    public Task<IActionResult> OnPostDurumGuncelleAsync([FromRoute] int id)
-        => InvoicePaymentTransaction.RunPageAsync(_db, this, () => DurumGuncelleAsync(id));
+    public IActionResult OnPostDurumGuncelle() => StatusCode(StatusCodes.Status405MethodNotAllowed);
 
-    private async Task<IActionResult> DurumGuncelleAsync(int id)
+    public Task<IActionResult> OnPostOdemeDuzenleAsync([FromRoute] int id, int hareketId, decimal tutar, DateTime? tarih, string? aciklama) =>
+        InvoicePaymentTransaction.RunPageAsync(_db, this, () => OdemeDegistirAsync(id, hareketId, false, tutar, tarih, aciklama));
+
+    public Task<IActionResult> OnPostOdemeIptalAsync([FromRoute] int id, int hareketId) =>
+        InvoicePaymentTransaction.RunPageAsync(_db, this, () => OdemeDegistirAsync(id, hareketId, true, 0, null, null));
+
+    private async Task<IActionResult> OdemeDegistirAsync(int id, int hareketId, bool iptal, decimal tutar, DateTime? tarih, string? aciklama)
     {
         var firmaId = AccountingPageContextFilter.CompanyId(HttpContext);
+
+        IActionResult Hata(string mesaj)
+        {
+            TempData["Hata"] = mesaj;
+            return RedirectToPage(new { id });
+        }
 
         await InvoicePaymentTransaction.LockInvoiceAsync(_db, firmaId, id, HttpContext.RequestAborted);
         if (!await InvoiceScope.CanAccessAsync(_db, firmaId, id, HttpContext.RequestAborted))
             return StatusCode(403);
-
-        var fatura = await _db.Faturalar
-            .Include(x => x.CariKart)
-            .Include(x => x.Kalemler)
-            .FirstOrDefaultAsync(x => x.Id == id && x.FirmaId == firmaId && x.AktifMi, HttpContext.RequestAborted);
-
+        var fatura = await _db.Faturalar.Include(x => x.Kalemler)
+            .FirstOrDefaultAsync(x => x.Id == id && x.FirmaId == firmaId && x.AktifMi);
         if (fatura == null)
             return NotFound();
 
-        if (await InvoiceScope.ForeignAccountAsync(_db, firmaId, DurumForm.KasaHesapId, HttpContext.RequestAborted))
-            return StatusCode(403);
+        var hareketler = await _db.KasaHareketleri.Where(x => x.FaturaId == id).ToListAsync();
+        var hareket = hareketler.Find(x => x.Id == hareketId && x.FirmaId == firmaId);
+        if (hareket == null)
+            return NotFound();
 
-        if (!Enum.IsDefined(DurumForm.Durum))
+        if (!Mutabik(fatura, hareketler, firmaId))
+            return Hata(MutabakatUyarisi);
+
+        var digerOdemeler = fatura.OdenenToplam - hareket.Tutar;
+        if (!iptal && (!ModelState.IsValid || tutar <= 0 || tarih == null || tarih == default(DateTime)))
+            return Hata("Geçerli bir işlem tarihi ve sıfırdan büyük tutar girin.");
+        if (tutar > fatura.GenelToplam - digerOdemeler)
+            return Hata("Toplam ödeme fatura tutarını aşamaz.");
+
+        var eskiFatura = IslemGecmisiSnapshots.Fatura(fatura);
+        var eskiHareket = IslemGecmisiSnapshots.KasaHareket(hareket);
+        if (iptal)
+            _db.KasaHareketleri.Remove(hareket);
+        else
         {
-            TempData["Hata"] = "Geçersiz fatura durumu.";
-            return RedirectToPage(new { id });
+            hareket.Tutar = tutar;
+            hareket.Tarih = IndexModel.ToUtcDate(tarih!.Value);
+            hareket.Aciklama = (aciklama ?? "").Trim();
         }
 
-        if (DurumForm.Durum == fatura.Durum)
+        fatura.OdenenToplam = digerOdemeler + tutar;
+        fatura.Durum = FaturaDurumuExtensions.OdemeDurumu(fatura.GenelToplam, fatura.OdenenToplam);
+        var islem = iptal ? "İptal" : "Düzenleme";
+        await _db.SaveChangesWithAuditAsync(async () =>
         {
-            TempData["Basari"] = "Fatura durumu zaten seçilen değerde.";
-            return RedirectToPage(new { id });
-        }
-
-        if (DurumForm.Durum == FaturaDurumu.Bekliyor && fatura.OdenenToplam > 0)
-        {
-            TempData["Hata"] = "Ödeme bulunan fatura Bekliyor durumuna alınamaz.";
-            return RedirectToPage(new { id });
-        }
-
-        if (DurumForm.Durum == FaturaDurumu.KismenOdendi &&
-            (fatura.OdenenToplam <= 0 || fatura.OdenenToplam >= fatura.GenelToplam))
-        {
-            TempData["Hata"] = "Kısmen Ödendi durumu için fatura üzerinde kısmi ödeme bulunmalıdır.";
-            return RedirectToPage(new { id });
-        }
-
-        if (DurumForm.Durum == FaturaDurumu.Odendi && fatura.KalanTutar > 0 &&
-            !await KasaHesapService.GecerliMiAsync(_db, firmaId, DurumForm.KasaHesapId))
-        {
-            TempData["Hata"] = KasaHesapService.SecimHatasi;
-            return RedirectToPage(new { id });
-        }
-
-        var eskiDeger = IslemGecmisiSnapshots.Fatura(fatura);
-        var eskiDurum = fatura.Durum;
-        var kalan = Math.Max(0, fatura.GenelToplam - fatura.OdenenToplam);
-        KasaHareket? kasaHareketi = null;
-
-        if (DurumForm.Durum == FaturaDurumu.Odendi)
-        {
-            if (kalan > 0)
-            {
-                var islemAdi = fatura.Tip == FaturaTipi.Satis ? "Tahsilat" : "Ödeme";
-                kasaHareketi = new KasaHareket
-                {
-                    FirmaId = firmaId,
-                    KasaHesapId = DurumForm.KasaHesapId,
-                    CariKartId = fatura.CariKartId,
-                    FaturaId = fatura.Id,
-                    Tarih = IndexModel.ToUtcDate(DurumForm.Tarih),
-                    Tip = fatura.Tip == FaturaTipi.Satis ? HareketTipi.Giris : HareketTipi.Cikis,
-                    Tutar = kalan,
-                    Aciklama = $"{islemAdi} - {fatura.FaturaNo} - {fatura.CariKart?.Unvan}"
-                };
-                _db.KasaHareketleri.Add(kasaHareketi);
-            }
-
-            fatura.OdenenToplam = fatura.GenelToplam;
-        }
-
-        fatura.Durum = DurumForm.Durum;
-
-        await _db.SaveChangesWithAuditAsync(
-            async () =>
-            {
-                await _islemGecmisi.KaydetAsync(
-                    "Faturalar",
-                    "Durum Değişikliği",
-                    $"Fatura durumu değiştirildi: {eskiDurum.Metin()} → {fatura.Durum.Metin()}.",
-                    eskiDeger,
-                    IslemGecmisiSnapshots.Fatura(fatura));
-
-                if (fatura.Durum == FaturaDurumu.Odendi)
-                {
-                    await _islemGecmisi.KaydetAsync(
-                        "Faturalar",
-                        "Ödeme",
-                        $"Fatura ödendi: {fatura.FaturaNo}.",
-                        eskiDeger,
-                        IslemGecmisiSnapshots.Fatura(fatura));
-                }
-                else if (fatura.Durum == FaturaDurumu.Iptal)
-                {
-                    await _islemGecmisi.KaydetAsync(
-                        "Faturalar",
-                        "İptal",
-                        $"Fatura iptal edildi: {fatura.FaturaNo}.",
-                        eskiDeger,
-                        IslemGecmisiSnapshots.Fatura(fatura));
-                }
-
-                if (kasaHareketi != null)
-                {
-                    await _islemGecmisi.KaydetAsync(
-                        "Kasa",
-                        "Ekleme",
-                        $"{fatura.FaturaNo} faturası ödendi işaretlenirken kasa hareketi oluşturuldu.",
-                        yeniDeger: IslemGecmisiSnapshots.KasaHareket(kasaHareketi));
-                }
-            },
-            anaKaydiOnceKaydet: false);
-
-        TempData["Basari"] = "Fatura durumu güncellendi.";
+            await _islemGecmisi.KaydetAsync("Kasa", islem,
+                $"Faturaya bağlı kasa hareketi (ID: {hareketId}, fatura ID: {id}).",
+                eskiHareket, iptal ? null : IslemGecmisiSnapshots.KasaHareket(hareket));
+            await _islemGecmisi.KaydetAsync("Faturalar", islem,
+                $"Fatura {fatura.FaturaNo} ödeme hareketi (ID: {hareketId}).",
+                eskiFatura, IslemGecmisiSnapshots.Fatura(fatura));
+        }, anaKaydiOnceKaydet: false);
+        TempData["Basari"] = iptal ? "Ödeme hareketi iptal edildi." : "Ödeme hareketi güncellendi.";
         return RedirectToPage(new { id });
     }
 
@@ -265,11 +205,6 @@ public class DetayModel : PageModel
         if (Fatura == null)
             return;
 
-        DurumForm = new DurumGuncelleForm
-        {
-            Durum = Fatura.Durum,
-            Tarih = DateTime.UtcNow.Date
-        };
 
         Hareketler = await _db.KasaHareketleri
             .Where(x => x.FirmaId == firmaId && (x.FaturaId == id ||
@@ -280,16 +215,22 @@ public class DetayModel : PageModel
             .ThenByDescending(x => x.Id)
             .ToListAsync();
 
+        var bagliHareketler = await _db.KasaHareketleri.AsNoTracking().Where(x => x.FaturaId == id).ToListAsync();
+        OdemeHareketleriMutabik = Mutabik(Fatura, bagliHareketler, firmaId);
+
         Dosyalar = await _db.EkDosyalar
             .Where(x => x.FirmaId == firmaId && x.FaturaId == id && x.CariKartId == null)
             .OrderByDescending(x => x.YuklemeTarihi)
             .ToListAsync();
     }
 
-    public class DurumGuncelleForm
+    internal static bool Mutabik(Fatura fatura, IReadOnlyList<KasaHareket> hareketler, int firmaId)
     {
-        public int? KasaHesapId { get; set; }
-        public FaturaDurumu Durum { get; set; } = FaturaDurumu.Bekliyor;
-        public DateTime Tarih { get; set; } = DateTime.UtcNow.Date;
+        var tip = fatura.Tip == FaturaTipi.Satis ? HareketTipi.Giris : HareketTipi.Cikis;
+        return fatura.Durum != FaturaDurumu.Iptal
+            && fatura.OdenenToplam <= fatura.GenelToplam
+            && hareketler.All(x => x.FirmaId == firmaId && x.CariKartId == fatura.CariKartId
+                && x.Tip == tip && x.Tutar > 0)
+            && hareketler.Sum(x => x.Tutar) == fatura.OdenenToplam;
     }
 }

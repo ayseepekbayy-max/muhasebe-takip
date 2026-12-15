@@ -1,4 +1,5 @@
 @page "{id:int}"
+@using MuhasebeTakip2.App.Pages.Faturalar
 @using MuhasebeTakip2.App.Models
 @model MuhasebeTakip2.App.Pages.Faturalar.DuzenleModel
 @{
@@ -9,7 +10,7 @@
     <section class="app-page-header">
         <div>
             <span class="app-page-eyebrow">Fatura Düzenleme</span>
-            <h1>@Model.Fatura.FaturaNo</h1>
+            <h1>@Model.GorunenFaturaNo</h1>
             <p>Fatura bilgilerini ve kalemlerini güncelleyin. Ödenen/tahsil edilen tutar korunur.</p>
         </div>
         <div class="app-page-actions">
@@ -29,16 +30,25 @@
     }
 
     <section class="metric-grid">
-        <article class="metric-card"><span>Ödenen / Tahsil Edilen</span><strong>@Model.OdenenToplam.ToString("N2")</strong></article>
+        <article class="metric-card"><span>Ödenen / Tahsil Edilen</span><strong>@FaturaGorunum.Para(Model.OdenenToplam)</strong></article>
         <article class="metric-card"><span>Durum</span><strong>@Model.MevcutDurum.Metin()</strong></article>
     </section>
 
     <section class="app-form-panel">
         <div class="panel-title-row"><div><h2>Fatura Bilgileri</h2><p>Numara, cari, tarih ve kalemleri düzenleyebilirsiniz.</p></div></div>
+        @if (Model.CariVeTipKilitli) { <p>Ödeme veya tahsilat bulunan faturanın carisi ve tipi değiştirilemez.</p> }
         <form method="post" class="app-form-grid invoice-form-grid">
             <partial name="~/Pages/Shared/_AccountingContextStamp.cshtml" />
             <input type="hidden" asp-for="Fatura.Id" />
             <div class="form-field form-field-wide">
+                @if (Model.CariVeTipKilitli)
+                {
+                    <label>Cari</label>
+                    <strong>@(Model.MevcutCariAdi ?? "—")</strong>
+                    <input type="hidden" name="Fatura.CariKartId" value="@Model.Fatura.CariKartId" />
+                }
+                else
+                {
                 <label asp-for="Fatura.CariKartId">Cari</label>
                 <select asp-for="Fatura.CariKartId">
                     <option value="0">Cari seçin</option>
@@ -47,9 +57,30 @@
                         <option value="@cari.Id">@cari.Unvan (@cari.Tip.Metin())</option>
                     }
                 </select>
+                }
             </div>
-            <div class="form-field"><label asp-for="Fatura.Tip">Fatura Tipi</label><select asp-for="Fatura.Tip"><option value="@FaturaTipi.Satis">Satış</option><option value="@FaturaTipi.Alis">Alış</option></select></div>
-            <div class="form-field"><label asp-for="Fatura.FaturaNo">Fatura No</label><input asp-for="Fatura.FaturaNo" /></div>
+            @if (Model.YeniManuelKayit && !Model.CariVeTipKilitli)
+            {
+                <div class="form-field"><label asp-for="Fatura.Tip">Fatura Tipi</label><select asp-for="Fatura.Tip"><option value="@FaturaTipi.Satis">Satış</option><option value="@FaturaTipi.Alis">Alış</option></select></div>
+            }
+            else
+            {
+                <div class="form-field">
+                    <input type="hidden" name="Fatura.Tip" value="@Model.Fatura.Tip" />
+                    <span>Fatura Tipi</span><strong>@(Model.Fatura.Tip == FaturaTipi.Alis ? "Alış" : "Satış")</strong>
+                </div>
+                @if (Model.GecmisTedarikciNo != null)
+                {
+                    <div class="form-field"><span>Tedarikçi Fatura No</span><strong>@Model.GecmisTedarikciNo</strong></div>
+                }
+            }
+            @if (Model.YeniManuelKayit && (!Model.CariVeTipKilitli || Model.Fatura.Tip == FaturaTipi.Alis))
+            {
+                <div class="form-field" id="editSupplierInvoiceField" hidden="@(Model.Fatura.Tip != FaturaTipi.Alis)">
+                    <label asp-for="Fatura.TedarikciFaturaNo">Tedarikçi Fatura No</label>
+                    <input asp-for="Fatura.TedarikciFaturaNo" placeholder="İsteğe bağlı" />
+                </div>
+            }
             <div class="form-field"><label asp-for="Fatura.Tarih">Tarih</label><input asp-for="Fatura.Tarih" type="date" /></div>
             <div class="form-field"><label asp-for="Fatura.VadeTarihi">Vade</label><input asp-for="Fatura.VadeTarihi" type="date" /></div>
 
@@ -84,6 +115,16 @@
 
 @section Scripts {
     <script>
+        const editSupplierField = document.getElementById('editSupplierInvoiceField');
+        const editInvoiceType = document.getElementById('Fatura_Tip');
+        if (editSupplierField && editInvoiceType) {
+            const update = () => {
+                editSupplierField.hidden = editInvoiceType.value !== 'Alis';
+                editSupplierField.querySelector('input').disabled = editSupplierField.hidden;
+            };
+            editInvoiceType.addEventListener('change', update);
+            update();
+        }
         function reindexInvoiceLines() {
             document.querySelectorAll('#invoiceLinesBody .invoice-line-row').forEach(function (row, index) {
                 row.querySelectorAll('input').forEach(function (input) {

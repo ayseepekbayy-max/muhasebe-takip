@@ -1,11 +1,19 @@
 @page "{id:int}"
+@using MuhasebeTakip2.App.Pages.Faturalar
 @using MuhasebeTakip2.App.Models
+@using System.Globalization
+@using MuhasebeTakip2.App.Services
 @model MuhasebeTakip2.App.Pages.Faturalar.DetayModel
 @{
     ViewData["Title"] = $"Fatura {Model.Fatura?.FaturaNo}";
     var fatura = Model.Fatura!;
     var firma = Model.Firma;
     var satisMi = fatura.Tip == FaturaTipi.Satis;
+    var durum = fatura.Durum == FaturaDurumu.Iptal ? fatura.Durum
+        : FaturaDurumuExtensions.OdemeDurumu(fatura.GenelToplam, fatura.OdenenToplam);
+    var kalan = Math.Max(0, fatura.KalanTutar);
+    var saltOkunur = SwitchedAccountingBoundary.IsViewingAnotherCompany(ViewContext.HttpContext);
+    var kalanGiris = kalan.ToString(CultureInfo.InvariantCulture);
 }
 
 <div class="app-page invoice-detail-page">
@@ -13,6 +21,7 @@
         <div>
             <span class="app-page-eyebrow">Fatura Detayı</span>
             <h1>@fatura.FaturaNo</h1>
+            @if (fatura.SistemKayitNo.HasValue && fatura.TedarikciFaturaNo != null) { <p>Tedarikçi fatura no: @fatura.TedarikciFaturaNo</p> }
             <p>@(satisMi ? "Satış faturası" : "Alış faturası") hareketlerini, kalemlerini ve ödeme durumunu tek ekranda izleyin.</p>
         </div>
         <div class="app-page-actions">
@@ -31,41 +40,41 @@
         <div class="app-alert app-alert-success no-print">@TempData["Basari"]</div>
     }
 
-    <section class="app-form-panel no-print">
-        <div class="panel-title-row">
-            <div>
-                <h2>Fatura Durumu</h2>
-                <p>Durumu güncelleyin; Ödendi seçiminde kalan tutarı isterseniz kasaya işleyin.</p>
-            </div>
-        </div>
-        <form method="post" asp-page-handler="DurumGuncelle" class="app-form-grid">
-            <partial name="~/Pages/Shared/_AccountingContextStamp.cshtml" />
-            <div class="form-field">
-                <label asp-for="DurumForm.Durum">Durum</label>
-                <select asp-for="DurumForm.Durum">
-                    @foreach (var durum in Enum.GetValues<FaturaDurumu>())
-                    {
-                        <option value="@durum">@durum.Metin()</option>
-                    }
-                </select>
-            </div>
-            <div class="form-field">
-                <label asp-for="DurumForm.KasaHesapId">Ödemenin Hesabı</label>
-                <select asp-for="DurumForm.KasaHesapId" asp-items="Model.HesapSecenekleri"></select>
-                <small>Ödendi seçilip para hareketi oluşturulurken hesap seçimi zorunludur.</small>
-            </div>
-            <div class="form-field">
-                <label asp-for="DurumForm.Tarih">Kasa Tarihi</label>
-                <input asp-for="DurumForm.Tarih" type="date" />
-            </div>
-            <div class="form-field">
-                <p>Ödendi seçildiğinde kalan tutar otomatik olarak kasaya işlenir.</p>
-            </div>
-            <div class="form-actions-row">
-                <button type="submit" class="btn btn-primary">Durumu Güncelle</button>
-            </div>
-        </form>
+    <section class="metric-grid invoice-metrics no-print" aria-label="Fatura ödeme özeti">
+        <article class="metric-card"><span>Genel Toplam</span><strong>@FaturaGorunum.Para(fatura.GenelToplam)</strong></article>
+        <article class="metric-card"><span>@(satisMi ? "Tahsil Edilen" : "Ödenen")</span><strong>@FaturaGorunum.Para(fatura.OdenenToplam)</strong></article>
+        <article class="metric-card"><span>Kalan</span><strong>@FaturaGorunum.Para(kalan)</strong></article>
+        <article class="metric-card"><span>Güncel Durum</span><span class="status-pill @durum.CssSinifi()">@durum.Metin()</span></article>
     </section>
+
+    @if (!saltOkunur && IndexModel.OdemeYapilabilir(fatura))
+    {
+        <details class="app-form-panel no-print" open="@(TempData["DetayOdemeAcik"] != null)">
+            <summary class="btn btn-outline-primary">@(satisMi ? "Tahsil Et" : "Ödeme Yap")</summary>
+            <form method="post" asp-page="/Faturalar/Index" asp-page-handler="Odeme" class="invoice-payment-fields mt-3">
+                <partial name="~/Pages/Shared/_AccountingContextStamp.cshtml" />
+                <input type="hidden" name="Odeme.FaturaId" value="@fatura.Id" />
+                <input type="hidden" name="Odeme.IstekId" value="@Guid.NewGuid()" />
+                <input type="hidden" name="Odeme.DetayaDon" value="true" />
+                <input type="hidden" name="__Invariant" value="Odeme.Tutar" />
+                <input type="hidden" name="__Invariant" value="Odeme.Tarih" />
+                <div class="form-field">
+                    <label for="detailPaymentAmount">İşlem Tutarı</label>
+                    <input id="detailPaymentAmount" name="Odeme.Tutar" type="number" step="any"
+                           min="0" max="@kalanGiris" value="@kalanGiris" required />
+                </div>
+                <div class="form-field">
+                    <label for="detailPaymentAccount">Kasa/Banka Hesabı</label>
+                    <select id="detailPaymentAccount" name="Odeme.KasaHesapId" asp-items="Model.HesapSecenekleri" required></select>
+                </div>
+                <div class="form-field">
+                    <label for="detailPaymentDate">İşlem Tarihi</label>
+                    <input id="detailPaymentDate" name="Odeme.Tarih" type="date" value="@DateTime.UtcNow.ToString("yyyy-MM-dd")" required />
+                </div>
+                <div class="form-actions-row"><button type="submit" class="btn btn-primary">Kaydet</button></div>
+            </form>
+        </details>
+    }
 
     <section class="invoice-print-sheet">
         <div class="invoice-print-header">
@@ -100,7 +109,7 @@
             <article><span>Cari</span><strong>@(fatura.CariKart?.Unvan ?? "-")</strong></article>
             <article><span>Vade</span><strong>@(fatura.VadeTarihi?.ToString("dd.MM.yyyy") ?? "-")</strong></article>
             <article><span>Durum</span><strong class="status-pill @fatura.Durum.CssSinifi()">@fatura.Durum.Metin()</strong></article>
-            <article><span>Kalan</span><strong>@Math.Max(0, fatura.KalanTutar).ToString("N2")</strong></article>
+            <article><span>Kalan</span><strong>@FaturaGorunum.Para(kalan)</strong></article>
         </div>
 
         @if (!string.IsNullOrWhiteSpace(fatura.Aciklama))
@@ -115,7 +124,7 @@
                     @foreach (var kalem in fatura.Kalemler)
                     {
                         <tr>
-                            <td>@kalem.Aciklama</td><td>@kalem.Miktar.ToString("N2")</td><td>@kalem.BirimFiyat.ToString("N2")</td><td>@kalem.KdvOrani.ToString("N2")</td><td>@kalem.AraToplam.ToString("N2")</td><td>@kalem.KdvTutar.ToString("N2")</td><td class="amount-cell">@kalem.GenelToplam.ToString("N2")</td>
+                            <td>@kalem.Aciklama</td><td>@kalem.Miktar.ToString("N2")</td><td>@FaturaGorunum.Para(kalem.BirimFiyat)</td><td>@kalem.KdvOrani.ToString("N2")</td><td>@FaturaGorunum.Para(kalem.AraToplam)</td><td>@FaturaGorunum.Para(kalem.KdvTutar)</td><td class="amount-cell">@FaturaGorunum.Para(kalem.GenelToplam)</td>
                         </tr>
                     }
                 </tbody>
@@ -123,11 +132,11 @@
         </div>
 
         <div class="invoice-total-panel">
-            <div><span>Ara Toplam</span><strong>@fatura.AraToplam.ToString("N2")</strong></div>
-            <div><span>KDV Toplam</span><strong>@fatura.KdvToplam.ToString("N2")</strong></div>
-            <div><span>Genel Toplam</span><strong>@fatura.GenelToplam.ToString("N2")</strong></div>
-            <div><span>Ödenen</span><strong>@fatura.OdenenToplam.ToString("N2")</strong></div>
-            <div class="invoice-total-final"><span>Kalan</span><strong>@Math.Max(0, fatura.KalanTutar).ToString("N2")</strong></div>
+            <div><span>Ara Toplam</span><strong>@FaturaGorunum.Para(fatura.AraToplam)</strong></div>
+            <div><span>KDV Toplam</span><strong>@FaturaGorunum.Para(fatura.KdvToplam)</strong></div>
+            <div><span>Genel Toplam</span><strong>@FaturaGorunum.Para(fatura.GenelToplam)</strong></div>
+            <div><span>Ödenen</span><strong>@FaturaGorunum.Para(fatura.OdenenToplam)</strong></div>
+            <div class="invoice-total-final"><span>Kalan</span><strong>@FaturaGorunum.Para(kalan)</strong></div>
         </div>
     </section>
 
@@ -155,19 +164,46 @@
 
     <section class="dashboard-panel no-print">
         <div class="panel-title-row"><div><h2>Tahsilat / Ödeme Geçmişi</h2><p>@Model.Hareketler.Count hareket</p></div></div>
+        @if (!Model.OdemeHareketleriMutabik) { <p class="app-alert app-alert-danger">@DetayModel.MutabakatUyarisi</p> }
         <div class="table-wrap">
             <table class="modern-table">
-                <thead><tr><th>Tarih</th><th>Tip</th><th>Açıklama</th><th>Tutar</th></tr></thead>
+                <thead><tr><th>Tarih</th><th>Tip</th><th>Açıklama</th><th>Tutar</th><th>İşlem</th></tr></thead>
                 <tbody>
                     @if (Model.Hareketler.Count == 0)
                     {
-                        <tr><td colspan="4" class="empty-row">Bu faturaya bağlı tahsilat/ödeme kaydı yok.</td></tr>
+                        <tr><td colspan="5" class="empty-row">Bu faturaya bağlı tahsilat/ödeme kaydı yok.</td></tr>
                     }
                     else
                     {
                         @foreach (var hareket in Model.Hareketler)
                         {
-                            <tr><td>@hareket.Tarih.ToString("dd.MM.yyyy")</td><td><span class="status-pill @(hareket.Tip == HareketTipi.Giris ? "status-pill-income" : "status-pill-expense")">@(hareket.Tip == HareketTipi.Giris ? "Tahsilat" : "Ödeme")</span></td><td>@hareket.Aciklama</td><td class="amount-cell @(hareket.Tip == HareketTipi.Giris ? "amount-income" : "amount-expense")">@hareket.Tutar.ToString("N2")</td></tr>
+                            <tr><td>@hareket.Tarih.ToString("dd.MM.yyyy")</td><td><span class="status-pill @(hareket.Tip == HareketTipi.Giris ? "status-pill-income" : "status-pill-expense")">@(hareket.Tip == HareketTipi.Giris ? "Tahsilat" : "Ödeme")</span></td><td>@hareket.Aciklama</td><td class="amount-cell @(hareket.Tip == HareketTipi.Giris ? "amount-income" : "amount-expense")">@FaturaGorunum.Para(hareket.Tutar)</td>
+                                <td>
+                                    @if (!saltOkunur && Model.OdemeHareketleriMutabik)
+                                    {
+                                    <details>
+                                        <summary class="btn btn-outline-primary btn-sm">Düzenle</summary>
+                                        <form method="post" asp-page-handler="OdemeDuzenle" asp-route-id="@fatura.Id" asp-route-hareketId="@hareket.Id" class="app-form-grid mt-2">
+                                            <partial name="~/Pages/Shared/_AccountingContextStamp.cshtml" />
+                                            <input type="hidden" name="__Invariant" value="tutar" />
+                                            <input type="hidden" name="__Invariant" value="tarih" />
+                                            <div class="form-field"><label for="amount-@hareket.Id">Tutar</label>
+                                                <input id="amount-@hareket.Id" name="tutar" type="number" min="0" step="any" required value="@hareket.Tutar.ToString(CultureInfo.InvariantCulture)" /></div>
+                                            <div class="form-field"><label for="date-@hareket.Id">Tarih</label>
+                                                <input id="date-@hareket.Id" name="tarih" type="date" required value="@hareket.Tarih.ToString("yyyy-MM-dd")" /></div>
+                                            <div class="form-field"><label for="note-@hareket.Id">Açıklama</label>
+                                                <input id="note-@hareket.Id" name="aciklama" value="@hareket.Aciklama" /></div>
+                                            <button type="submit" class="btn btn-primary btn-sm">Kaydet</button>
+                                        </form>
+                                    </details>
+                                    <form method="post" asp-page-handler="OdemeIptal" asp-route-id="@fatura.Id" asp-route-hareketId="@hareket.Id"
+                                          onsubmit="return confirm('Bu ödeme hareketi iptal edilsin mi?');">
+                                        <partial name="~/Pages/Shared/_AccountingContextStamp.cshtml" />
+                                        <button type="submit" class="btn btn-outline-danger btn-sm">İptal Et</button>
+                                    </form>
+                                    }
+                                </td>
+                            </tr>
                         }
                     }
                 </tbody>

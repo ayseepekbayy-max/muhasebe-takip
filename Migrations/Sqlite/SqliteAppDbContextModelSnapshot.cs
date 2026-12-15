@@ -538,6 +538,170 @@ namespace MuhasebeTakip2.App.Migrations.Sqlite
                     b.ToTable("StokUrunler");
                 });
 
+            modelBuilder.Entity("MuhasebeTakip2.App.Models.Fatura", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+
+                    b.Property<string>("Aciklama")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<bool>("AktifMi")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<decimal>("AraToplam")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("ArsivNotu")
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime?>("ArsivTarihi")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int?>("CariKartId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("Durum")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("FaturaNo")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<int?>("FirmaId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<decimal>("GenelToplam")
+                        .HasColumnType("TEXT");
+
+                    b.Property<decimal>("KdvToplam")
+                        .HasColumnType("TEXT");
+
+                    b.Property<decimal>("OdenenToplam")
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime>("OlusturmaTarihi")
+                        .HasColumnType("TEXT");
+
+                    b.Property<bool>("ResmiElektronikMi")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER")
+                        .HasDefaultValue(false);
+
+                    b.Property<DateTime>("Tarih")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int?>("SistemKayitNo")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("TedarikciFaturaNo")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("Tip")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<DateTime?>("VadeTarihi")
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CariKartId");
+
+                    b.HasIndex(new[] { "FirmaId", "FaturaNo" }, "IX_Faturalar_AktifManuelSatisNo")
+                        .IsUnique()
+                        .HasFilter("\"AktifMi\" AND NOT \"ResmiElektronikMi\" AND \"Tip\" = 1");
+
+                    b.HasIndex(new[] { "FirmaId", "CariKartId", "FaturaNo" }, "IX_Faturalar_AktifManuelAlisNo")
+                        .IsUnique()
+                        .HasFilter("\"AktifMi\" AND NOT \"ResmiElektronikMi\" AND \"Tip\" = 2");
+
+                    b.HasIndex(new[] { "FirmaId", "FaturaNo" }, "IX_Faturalar_ResmiElektronikNo")
+                        .IsUnique()
+                        .HasFilter("\"ResmiElektronikMi\"");
+
+                    b.HasIndex(new[] { "FirmaId", "SistemKayitNo" }, "IX_Faturalar_Firma_SistemKayitNo")
+                        .IsUnique()
+                        .HasFilter("\"SistemKayitNo\" IS NOT NULL");
+
+                    b.HasIndex(new[] { "FirmaId", "CariKartId", "TedarikciFaturaNo" }, "IX_Faturalar_TedarikciFaturaNo")
+                        .IsUnique()
+                        .HasFilter("\"AktifMi\" AND NOT \"ResmiElektronikMi\" AND \"Tip\" = 2 AND \"TedarikciFaturaNo\" IS NOT NULL");
+
+                    b.ToTable("Faturalar");
+                });
+
+            modelBuilder.Entity("MuhasebeTakip2.App.Models.FaturaKalem", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+
+                    b.Property<string>("Aciklama")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<decimal>("AraToplam")
+                        .HasColumnType("TEXT");
+
+                    b.Property<decimal>("BirimFiyat")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("FaturaId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<decimal>("GenelToplam")
+                        .HasColumnType("TEXT");
+
+                    b.Property<decimal>("KdvOrani")
+                        .HasColumnType("TEXT");
+
+                    b.Property<decimal>("KdvTutar")
+                        .HasColumnType("TEXT");
+
+                    b.Property<decimal>("Miktar")
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("FaturaId");
+
+                    b.ToTable("FaturaKalemleri");
+                });
+
+            modelBuilder.Entity("MuhasebeTakip2.App.Models.FaturaNumaraAyari", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+
+                    b.Property<int>("FirmaId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Prefix")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("SiraUzunlugu")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("SonNumara")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<bool>("YilEkle")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("FirmaId");
+
+                    b.ToTable("FaturaNumaraAyarlari");
+                });
+
             modelBuilder.Entity("MuhasebeTakip2.App.Models.Calisan", b =>
                 {
                     b.HasOne("MuhasebeTakip2.App.Models.Firma", "Firma")
@@ -706,6 +870,47 @@ namespace MuhasebeTakip2.App.Migrations.Sqlite
             modelBuilder.Entity("MuhasebeTakip2.App.Models.MusteriIs", b =>
                 {
                     b.Navigation("Masraflar");
+                });
+            modelBuilder.Entity("MuhasebeTakip2.App.Models.Fatura", b =>
+                {
+                    b.HasOne("MuhasebeTakip2.App.Models.CariKart", "CariKart")
+                        .WithMany()
+                        .HasForeignKey("CariKartId");
+
+                    b.HasOne("MuhasebeTakip2.App.Models.Firma", "Firma")
+                        .WithMany()
+                        .HasForeignKey("FirmaId");
+
+                    b.Navigation("CariKart");
+
+                    b.Navigation("Firma");
+                });
+
+            modelBuilder.Entity("MuhasebeTakip2.App.Models.Fatura", b =>
+                {
+                    b.Navigation("Kalemler");
+                });
+
+            modelBuilder.Entity("MuhasebeTakip2.App.Models.FaturaKalem", b =>
+                {
+                    b.HasOne("MuhasebeTakip2.App.Models.Fatura", "Fatura")
+                        .WithMany("Kalemler")
+                        .HasForeignKey("FaturaId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Fatura");
+                });
+
+            modelBuilder.Entity("MuhasebeTakip2.App.Models.FaturaNumaraAyari", b =>
+                {
+                    b.HasOne("MuhasebeTakip2.App.Models.Firma", "Firma")
+                        .WithMany()
+                        .HasForeignKey("FirmaId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Firma");
                 });
 #pragma warning restore 612, 618
         }

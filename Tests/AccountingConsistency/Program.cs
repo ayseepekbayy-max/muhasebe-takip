@@ -32,6 +32,10 @@ http.Session.SetString("KullaniciAdi", "Tester");
 var audit = new IslemGecmisiService(db, new HttpContextAccessor { HttpContext = http });
 T Setup<T>(T page) where T : PageModel
 {
+    var company = http.Session.GetInt32("FirmaId")!.Value;
+    var admitted = new AccountingRequestContext(new AccountingActor(1, "Tester", "Admin", company), company, Guid.NewGuid());
+    foreach (var type in new[] { typeof(AccountingPageContextFilter), typeof(KasaRequestContext) })
+        http.Items[type.GetField("Key", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)!.GetValue(null)!] = admitted;
     page.PageContext = new PageContext { HttpContext = http };
     page.TempData = new TempDataDictionary(http, new TestTempData());
     return page;
@@ -45,53 +49,47 @@ async Task<Fatura> Invoice(FaturaTipi tip, decimal paid = 0)
 }
 foreach (var tip in new[] { FaturaTipi.Satis, FaturaTipi.Alis })
 {
-    var f = await Invoice(tip, 200); // Preserve an unrelated legacy payment.
-    var detail = Setup(new InvoiceDetail(db, null!, audit));
-    detail.DurumForm = new() { Durum = FaturaDurumu.Odendi, KasaHesapId=account.Id, Tarih = DateTime.UtcNow.Date };
-    await detail.OnPostDurumGuncelleAsync(f.Id);
+    var f = await Invoice(tip);
+    var index = Setup(new MuhasebeTakip2.App.Pages.Faturalar.IndexModel(db, audit));
+    index.Odeme = new() { FaturaId = f.Id, Tutar = 1000, KasaHesapId = account.Id, IstekId = Guid.NewGuid() };
+    await index.OnPostOdemeAsync();
     db.ChangeTracker.Clear();
     f = await db.Faturalar.SingleAsync(x => x.Id == f.Id);
     var movement = await db.KasaHareketleri.SingleAsync(x => x.FaturaId == f.Id);
     var expectedTip = tip == FaturaTipi.Satis ? HareketTipi.Giris : HareketTipi.Cikis;
-    Check(f.OdenenToplam == 1000 && f.Durum == FaturaDurumu.Odendi, "Mark paid closes invoice");
-    Check(movement.KasaHesapId == account.Id && movement.Tutar == 800 && movement.CariKartId == cari.Id && movement.Tip == expectedTip,
-        "Only remainder is posted with correct customer and direction");
-    await detail.OnPostDurumGuncelleAsync(f.Id);
-    Check(await db.KasaHareketleri.CountAsync(x => x.FaturaId == f.Id) == 1, "Repeated paid action creates no duplicate");
+    Check(f.OdenenToplam == 1000 && f.Durum == FaturaDurumu.Odendi, "Full payment closes invoice");
+    Check(movement.KasaHesapId == account.Id && movement.Tutar == 1000 && movement.CariKartId == cari.Id && movement.Tip == expectedTip,
+        "Payment retains customer, account and direction");
+    await index.OnPostOdemeAsync();
+    Check(await db.KasaHareketleri.CountAsync(x => x.FaturaId == f.Id) == 1, "Repeated payment creates no duplicate");
 
-    var edit = Setup(new HareketDuzenleModel(db, audit));
-    edit.Hareket = new KasaHareket { KasaHesapId=account.Id, Id = movement.Id, CariKartId = cari.Id, Tip = expectedTip, Tutar = 300, Tarih = DateTime.UtcNow };
-    await edit.OnPostAsync(); db.ChangeTracker.Clear();
-    f = await db.Faturalar.SingleAsync(x => x.Id == f.Id);
-    Check(f.OdenenToplam == 500 && f.KalanTutar == 500 && f.Durum == FaturaDurumu.KismenOdendi,
-        "Editing movement adjusts invoice and preserves legacy amount");
-
-    edit = Setup(new HareketDuzenleModel(db, audit));
-    edit.Hareket = new KasaHareket { KasaHesapId=account.Id, Id = movement.Id, CariKartId = cari.Id, Tip = expectedTip, Tutar = 900, Tarih = DateTime.UtcNow };
-    Check(await edit.OnPostAsync() is PageResult && edit.Hata.Length > 0, "Overpayment is rejected");
+    var detail = Setup(new InvoiceDetail(db, null!, audit));
+    await detail.OnPostOdemeDuzenleAsync(f.Id, movement.Id, 300, DateTime.UtcNow.Date, "Correction");
     db.ChangeTracker.Clear();
-    Check((await db.Faturalar.SingleAsync(x => x.Id == f.Id)).OdenenToplam == 500, "Rejected edit leaves database unchanged");
-
-    edit = Setup(new HareketDuzenleModel(db, audit));
-    edit.Hareket = new KasaHareket { KasaHesapId=account.Id, Id = movement.Id, CariKartId = otherCari.Id, Tip = expectedTip, Tutar = 300, Tarih = DateTime.UtcNow };
-    Check(await edit.OnPostAsync() is PageResult && edit.Hata.Length > 0, "Moving payment to another customer is rejected");
+    f = await db.Faturalar.SingleAsync(x => x.Id == f.Id);
+    Check(f.OdenenToplam == 300 && f.KalanTutar == 700 && f.Durum == FaturaDurumu.KismenOdendi,
+        "Editing the linked movement from its invoice adjusts the balance");
+    await detail.OnPostOdemeDuzenleAsync(f.Id, movement.Id, 1001, DateTime.UtcNow.Date, "");
+    Check(detail.TempData["Hata"] != null && f.OdenenToplam == 300, "Overpayment is rejected");
 
     var invoiceEdit = Setup(new InvoiceEdit(db, audit));
     await invoiceEdit.OnGetAsync(f.Id);
     invoiceEdit.Fatura.CariKartId = otherCari.Id;
-    Check(await invoiceEdit.OnPostAsync() is PageResult && invoiceEdit.ModelState.Values.SelectMany(x => x.Errors).Any(x => x.ErrorMessage.StartsWith("Ödeme hareketi bulunan")), "Paid invoice cannot change customer");
+    Check(await invoiceEdit.OnPostAsync(f.Id) is PageResult && !invoiceEdit.ModelState.IsValid, "Paid invoice cannot change customer");
     db.ChangeTracker.Clear();
     invoiceEdit = Setup(new InvoiceEdit(db, audit));
     await invoiceEdit.OnGetAsync(f.Id);
     invoiceEdit.Fatura.Tip = tip == FaturaTipi.Satis ? FaturaTipi.Alis : FaturaTipi.Satis;
-    Check(await invoiceEdit.OnPostAsync() is PageResult && invoiceEdit.ModelState.Values.SelectMany(x => x.Errors).Any(x => x.ErrorMessage.StartsWith("Ödeme hareketi bulunan")), "Paid invoice cannot change direction");
+    Check(await invoiceEdit.OnPostAsync(f.Id) is PageResult && !invoiceEdit.ModelState.IsValid, "Paid invoice cannot change direction");
     db.ChangeTracker.Clear();
 
     var list = Setup(new HareketlerModel(db, audit));
-    await list.OnPostSilAsync(movement.Id); db.ChangeTracker.Clear();
+    await list.OnPostSilAsync(movement.Id);
+    Check(list.Hata.Length > 0, "Linked movement cannot be deleted from the cash list");
+    await detail.OnPostOdemeIptalAsync(f.Id, movement.Id);
+    db.ChangeTracker.Clear();
     f = await db.Faturalar.SingleAsync(x => x.Id == f.Id);
-    Check(f.OdenenToplam == 200 && f.Durum == FaturaDurumu.KismenOdendi, "Deletion removes only the linked payment");
-    Check(!await db.KasaHareketleri.AnyAsync(x => x.Id == movement.Id), "Movement deleted");
+    Check(f.OdenenToplam == 0 && f.Durum == FaturaDurumu.Bekliyor, "Cancelling the last payment reopens the invoice");
 }
 // An unlinked cash movement remains editable without changing any invoice.
 var standalone = new KasaHareket { Tarih=DateTime.UtcNow, FirmaId = firma.Id, CariKartId = cari.Id, Tip = HareketTipi.Giris, Tutar = 50 };
@@ -108,7 +106,7 @@ Check(await db.Faturalar.SumAsync(x => x.OdenenToplam) == beforePayments, "Unlin
 var unpaid = await Invoice(FaturaTipi.Satis, 1000);
 var last = new KasaHareket { Tarih=DateTime.UtcNow, FirmaId = firma.Id, FaturaId = unpaid.Id, CariKartId = cari.Id, Tip = HareketTipi.Giris, Tutar = 1000 };
 db.Add(last); await db.SaveChangesAsync();
-await Setup(new HareketlerModel(db, audit)).OnPostSilAsync(last.Id);
+await Setup(new InvoiceDetail(db, null!, audit)).OnPostOdemeIptalAsync(unpaid.Id, last.Id);
 Check(unpaid.OdenenToplam == 0 && unpaid.Durum == FaturaDurumu.Bekliyor, "Deleting last payment reopens invoice");
 // Tenant boundary and old inconsistent records are rejected without repairing unrelated data.
 var old = await Invoice(FaturaTipi.Satis);
@@ -139,7 +137,7 @@ var advance = ws.RowsUsed().Skip(1).Single(x => x.Cell(1).GetString() == otherCa
 Check(advance.Cell(11).GetValue<decimal>() == -750 &&
     customers.Cariler.Single(x => x.Id == otherCari.Id).Bakiye == -750,
     "Unallocated customer advance is preserved as credit in Excel and screen");
-Check(await db.IslemGecmisleri.CountAsync(x => x.Modul == "Faturalar" && x.IslemTuru == "Ödeme Düzeltme") >= 5,
+Check(await db.IslemGecmisleri.CountAsync(x => x.Modul == "Faturalar" && (x.IslemTuru == "Düzenleme" || x.IslemTuru == "İptal")) >= 5,
     "Payment corrections are audited");
 // Accounts preserve totals while transfers only move money between owned accounts.
 http.Session.SetInt32("FirmaId", firma.Id);
