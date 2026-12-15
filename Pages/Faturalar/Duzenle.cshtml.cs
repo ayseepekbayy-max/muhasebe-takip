@@ -23,6 +23,12 @@ public class DuzenleModel : PageModel
     public decimal OdenenToplam { get; set; }
     public FaturaDurumu MevcutDurum { get; set; }
 
+    public string GorunenFaturaNo { get; private set; } = "";
+    public bool CariVeTipKilitli { get; private set; }
+    public bool YeniManuelKayit { get; private set; }
+    public string? MevcutCariAdi { get; private set; }
+    public string? GecmisTedarikciNo { get; private set; }
+
     [BindProperty]
     public FaturaDuzenleForm Fatura { get; set; } = new();
 
@@ -34,18 +40,24 @@ public class DuzenleModel : PageModel
             return StatusCode(403);
 
         var fatura = await _db.Faturalar
-            .Include(x => x.Kalemler)
+            .Include(x => x.CariKart).Include(x => x.Kalemler)
             .FirstOrDefaultAsync(x => x.Id == id && x.FirmaId == firmaId && x.AktifMi);
 
         if (fatura == null)
             return NotFound();
 
         await CarileriYukleAsync(firmaId);
+        GorunenFaturaNo = fatura.FaturaNo;
+        YeniManuelKayit = fatura.SistemKayitNo.HasValue && !fatura.ResmiElektronikMi;
+        GecmisTedarikciNo = YeniManuelKayit ? null : fatura.GorunenTedarikciFaturaNo;
+        MevcutCariAdi = fatura.CariKart?.Unvan;
+        CariVeTipKilitli = fatura.OdenenToplam > 0 || await _db.KasaHareketleri
+            .AnyAsync(x => x.FirmaId == firmaId && x.FaturaId == fatura.Id);
         Fatura = new FaturaDuzenleForm
         {
             Id = fatura.Id,
             CariKartId = fatura.CariKartId ?? 0,
-            FaturaNo = fatura.FaturaNo,
+            TedarikciFaturaNo = fatura.TedarikciFaturaNo,
             Tip = fatura.Tip,
             Tarih = fatura.Tarih.Date,
             VadeTarihi = fatura.VadeTarihi?.Date,
@@ -82,20 +94,28 @@ public class DuzenleModel : PageModel
             return StatusCode(403);
 
         var fatura = await _db.Faturalar
-            .Include(x => x.Kalemler)
+            .Include(x => x.CariKart).Include(x => x.Kalemler)
             .FirstOrDefaultAsync(x => x.Id == Fatura.Id && x.FirmaId == firmaId && x.AktifMi);
 
         if (fatura == null)
             return NotFound();
 
         await CarileriYukleAsync(firmaId);
+        GorunenFaturaNo = fatura.FaturaNo;
+        YeniManuelKayit = fatura.SistemKayitNo.HasValue && !fatura.ResmiElektronikMi;
+        GecmisTedarikciNo = YeniManuelKayit ? null : fatura.GorunenTedarikciFaturaNo;
+        MevcutCariAdi = fatura.CariKart?.Unvan;
+        CariVeTipKilitli = fatura.OdenenToplam > 0 || await _db.KasaHareketleri
+            .AnyAsync(x => x.FirmaId == firmaId && x.FaturaId == fatura.Id);
         OdenenToplam = fatura.OdenenToplam;
         MevcutDurum = fatura.Durum;
 
-        var bagliOdemeVar = fatura.OdenenToplam > 0 || await _db.KasaHareketleri
-            .AnyAsync(x => x.FirmaId == firmaId && x.FaturaId == fatura.Id);
-        if (bagliOdemeVar && (Fatura.CariKartId != fatura.CariKartId || Fatura.Tip != fatura.Tip))
-            ModelState.AddModelError("", "Ödeme hareketi bulunan faturanın carisi veya alış/satış türü değiştirilemez. Önce bağlı ödeme hareketlerini düzeltin.");
+        if (CariVeTipKilitli && (Fatura.CariKartId != (fatura.CariKartId ?? 0) || Fatura.Tip != fatura.Tip))
+        {
+            ModelState.AddModelError("", "Ödeme hareketi bulunan faturanın carisi veya alış/satış türü değiştirilemez.");
+            Fatura.CariKartId = fatura.CariKartId ?? 0;
+            Fatura.Tip = fatura.Tip;
+        }
 
         if (Fatura.CariKartId <= 0)
             ModelState.AddModelError("", "Cari seçimi zorunludur.");
@@ -119,14 +139,13 @@ public class DuzenleModel : PageModel
         KalemleriDogrula(doluKalemler);
         var yeniKalemler = FaturaKalemleriOlustur(doluKalemler);
         var yeniGenelToplam = yeniKalemler.Sum(x => x.GenelToplam);
-        var yeniFaturaNo = string.IsNullOrWhiteSpace(Fatura.FaturaNo)
-            ? fatura.FaturaNo
-            : Fatura.FaturaNo.Trim();
-
-        var faturaNoVarMi = await _db.Faturalar
-            .AnyAsync(x => x.FirmaId == firmaId && x.Id != fatura.Id && x.FaturaNo == yeniFaturaNo);
-        if (faturaNoVarMi)
-            ModelState.AddModelError("", "Bu fatura numarasi bu firmada zaten kullaniliyor.");
+        if (!Enum.IsDefined(Fatura.Tip) || (!YeniManuelKayit && Fatura.Tip != fatura.Tip))
+            ModelState.AddModelError("", "Geçmiş veya resmî faturanın tipi değiştirilemez.");
+        var tedarikci = YeniManuelKayit && Fatura.Tip == FaturaTipi.Alis ? Fatura.TedarikciFaturaNo?.Trim() : null;
+        var kontrolNo = YeniManuelKayit ? tedarikci : GecmisTedarikciNo;
+        if (!string.IsNullOrEmpty(kontrolNo) && (YeniManuelKayit || fatura.CariKartId != Fatura.CariKartId)
+            && await new FaturaNumaralari(_db, firmaId).TedarikciNumarasiKullaniliyorAsync(Fatura.CariKartId, kontrolNo, fatura.Id))
+            ModelState.AddModelError("", "Bu tedarikçi fatura numarası zaten kullanılıyor.");
 
         if (fatura.OdenenToplam > yeniGenelToplam)
             ModelState.AddModelError("", "Fatura toplamı, daha önce ödenen/tahsil edilen tutardan düşük olamaz.");
@@ -142,7 +161,8 @@ public class DuzenleModel : PageModel
         var eskiDeger = IslemGecmisiSnapshots.Fatura(fatura);
 
         fatura.CariKartId = Fatura.CariKartId;
-        fatura.FaturaNo = yeniFaturaNo;
+        if (YeniManuelKayit)
+            fatura.TedarikciFaturaNo = string.IsNullOrEmpty(tedarikci) ? null : tedarikci;
         fatura.Tip = Fatura.Tip;
         fatura.Tarih = ToUtcDate(Fatura.Tarih);
         fatura.VadeTarihi = Fatura.VadeTarihi.HasValue ? ToUtcDate(Fatura.VadeTarihi.Value) : null;
@@ -242,7 +262,7 @@ public class DuzenleModel : PageModel
     {
         public int Id { get; set; }
         public int CariKartId { get; set; }
-        public string? FaturaNo { get; set; }
+        public string? TedarikciFaturaNo { get; set; }
         public FaturaTipi Tip { get; set; } = FaturaTipi.Satis;
         public DateTime Tarih { get; set; } = DateTime.UtcNow.Date;
         public DateTime? VadeTarihi { get; set; }

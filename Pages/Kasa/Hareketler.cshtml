@@ -1,4 +1,5 @@
 @page
+@using MuhasebeTakip2.App.Pages.Faturalar
 @using MuhasebeTakip2.App.Models
 @model MuhasebeTakip2.App.Pages.Kasa.HareketlerModel
 @{
@@ -37,17 +38,17 @@
     <section class="metric-grid metric-grid-three">
         <article class="metric-card metric-card-positive">
             <span>Toplam Giriş</span>
-            <strong>@toplamGiris.ToString("N2")</strong>
+            <strong>@FaturaGorunum.Para(toplamGiris)</strong>
         </article>
 
         <article class="metric-card metric-card-negative">
             <span>Toplam Çıkış</span>
-            <strong>@toplamCikis.ToString("N2")</strong>
+            <strong>@FaturaGorunum.Para(toplamCikis)</strong>
         </article>
 
         <article class="metric-card">
             <span>Net Hareket</span>
-            <strong>@netHareket.ToString("N2")</strong>
+            <strong>@FaturaGorunum.Para(netHareket)</strong>
         </article>
     </section>
 
@@ -115,7 +116,7 @@
                                 </td>
 
                                 <td class="amount-cell @(girisMi ? "amount-income" : "amount-expense")">
-                                    @h.Tutar.ToString("N2")
+                                    @FaturaGorunum.Para(h.Tutar)
                                 </td>
 
                                 <td>@(h.KasaHesap?.Ad ?? "Hesap atanmamış (eski kayıt)")</td>
@@ -124,6 +125,12 @@
                                 <td>@(string.IsNullOrWhiteSpace(h.Aciklama) ? "-" : h.Aciklama)</td>
 
                                 <td class="table-actions-cell">
+                                    @if (h.FaturaId is { } faturaId)
+                                    {
+                                        <a class="btn btn-outline-primary btn-sm" asp-page="/Faturalar/Detay" asp-route-id="@faturaId">Faturaya Git</a>
+                                    }
+                                    else
+                                    {
                                     <a class="btn btn-outline-primary btn-sm" href="/Kasa/HareketDuzenle/@h.Id">Düzenle</a>
 
                                     <form method="post"
@@ -133,6 +140,7 @@
                                         <input type="hidden" name="id" value="@h.Id" />
                                         <button type="submit" formnovalidate class="btn btn-outline-danger btn-sm">Sil</button>
                                     </form>
+                                    }
                                 </td>
                             </tr>
                         }

@@ -143,8 +143,17 @@ public class AppDbContext : DbContext
 
         modelBuilder.Entity<Fatura>(entity =>
         {
-            entity.HasIndex(x => new { x.FirmaId, x.FaturaNo })
-                .IsUnique();
+            entity.Property(x => x.ResmiElektronikMi).HasDefaultValue(false);
+            entity.HasIndex(x => new { x.FirmaId, x.SistemKayitNo }, "IX_Faturalar_Firma_SistemKayitNo")
+                .IsUnique().HasFilter("\"SistemKayitNo\" IS NOT NULL");
+            entity.HasIndex(x => new { x.FirmaId, x.CariKartId, x.TedarikciFaturaNo }, "IX_Faturalar_TedarikciFaturaNo")
+                .IsUnique().HasFilter("\"AktifMi\" AND NOT \"ResmiElektronikMi\" AND \"Tip\" = 2 AND \"TedarikciFaturaNo\" IS NOT NULL");
+            entity.HasIndex(x => new { x.FirmaId, x.FaturaNo }, "IX_Faturalar_AktifManuelSatisNo")
+                .IsUnique().HasFilter("\"AktifMi\" AND NOT \"ResmiElektronikMi\" AND \"Tip\" = 1");
+            entity.HasIndex(x => new { x.FirmaId, x.CariKartId, x.FaturaNo }, "IX_Faturalar_AktifManuelAlisNo")
+                .IsUnique().HasFilter("\"AktifMi\" AND NOT \"ResmiElektronikMi\" AND \"Tip\" = 2");
+            entity.HasIndex(x => new { x.FirmaId, x.FaturaNo }, "IX_Faturalar_ResmiElektronikNo")
+                .IsUnique().HasFilter("\"ResmiElektronikMi\"");
         });
 
         modelBuilder.Entity<OdemePlani>(entity =>

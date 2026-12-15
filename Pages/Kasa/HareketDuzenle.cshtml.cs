@@ -44,6 +44,9 @@ public class HareketDuzenleModel : PageModel
         if (h == null)
             return NotFound();
 
+        if (h.FaturaId is { } faturaId)
+            return RedirectToPage("/Faturalar/Detay", new { id = faturaId });
+
         Hareket = h;
 
         await YukleCariSecenekleriAsync(firmaId.Value);
@@ -103,28 +106,8 @@ public class HareketDuzenleModel : PageModel
         if (dbHareket == null)
             return NotFound();
 
-        Fatura? bagliFatura = null;
-        object? eskiFaturaDegeri = null;
         if (dbHareket.FaturaId.HasValue)
-        {
-            await InvoicePaymentTransaction.LockInvoiceAsync(_db, firmaId.Value, dbHareket.FaturaId.Value, HttpContext.RequestAborted);
-            bagliFatura = await _db.Faturalar.FirstOrDefaultAsync(x =>
-                x.Id == dbHareket.FaturaId.Value && x.FirmaId == firmaId.Value);
-            if (bagliFatura == null)
-            {
-                Hata = "Hareketin bağlı olduğu fatura bulunamadı.";
-                return Page();
-            }
-            var hata = FaturaOdemeTutarliligi.Dogrula(bagliFatura, dbHareket,
-                Hareket.Tutar, Hareket.Tip, Hareket.CariKartId);
-            if (hata != null)
-            {
-                Hata = hata;
-                return Page();
-            }
-            eskiFaturaDegeri = IslemGecmisiSnapshots.Fatura(bagliFatura);
-            FaturaOdemeTutarliligi.Uygula(bagliFatura, dbHareket.Tutar, Hareket.Tutar);
-        }
+            return StatusCode(StatusCodes.Status409Conflict);
 
         var eskiDeger = KasaDegeri(dbHareket);
 
@@ -142,10 +125,6 @@ public class HareketDuzenleModel : PageModel
             await _islemGecmisi.KaydetAsync(
                 "Kasa", "Düzenleme", $"Kasa hareketi güncellendi (ID: {dbHareket.Id}).",
                 eskiDeger, KasaDegeri(dbHareket));
-            if (bagliFatura != null)
-                await _islemGecmisi.KaydetAsync(
-                    "Faturalar", "Ödeme Düzeltme", $"{bagliFatura.FaturaNo} faturasının ödemesi kasa hareketiyle güncellendi.",
-                    eskiFaturaDegeri, IslemGecmisiSnapshots.Fatura(bagliFatura));
         }, anaKaydiOnceKaydet: false);
         Mesaj = "Kasa hareketi güncellendi.";
 

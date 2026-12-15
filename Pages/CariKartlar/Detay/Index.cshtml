@@ -1,4 +1,5 @@
 @page "{id:int}"
+@using MuhasebeTakip2.App.Pages.Faturalar
 @using MuhasebeTakip2.App.Models
 @model MuhasebeTakip2.App.Pages.CariKartlar.Detay.IndexModel
 @{
@@ -15,12 +16,12 @@
         <div class="app-page-actions">
             @if (Model.Cari?.Tip.AliciMi() == true)
             {
-                <a class="btn btn-outline-success" asp-page="/Faturalar/Index" asp-route-cariId="@Model.Cari.Id" asp-route-tip="@FaturaTipi.Satis" asp-fragment="yeniFatura">Satış Ekle</a>
+                <a class="btn btn-outline-success" asp-page="/Faturalar/Yeni" asp-route-cariId="@Model.Cari.Id" asp-route-tip="@FaturaTipi.Satis">Satış Ekle</a>
                 <a class="btn btn-outline-success" asp-page="/Kasa/HareketEkle" asp-route-cariId="@Model.Cari.Id" asp-route-tip="@HareketTipi.Giris">Tahsilat</a>
             }
             @if (Model.Cari?.Tip.SaticiMi() == true)
             {
-                <a class="btn btn-outline-warning" asp-page="/Faturalar/Index" asp-route-cariId="@Model.Cari.Id" asp-route-tip="@FaturaTipi.Alis" asp-fragment="yeniFatura">Alış Ekle</a>
+                <a class="btn btn-outline-warning" asp-page="/Faturalar/Yeni" asp-route-cariId="@Model.Cari.Id" asp-route-tip="@FaturaTipi.Alis">Alış Ekle</a>
                 <a class="btn btn-outline-warning" asp-page="/Kasa/HareketEkle" asp-route-cariId="@Model.Cari.Id" asp-route-tip="@HareketTipi.Cikis">Ödeme</a>
             }
             <a class="btn btn-outline-dark" asp-page="/CariKartlar/Ekstre" asp-route-id="@Model.Cari?.Id">Tam Ekstre</a>
@@ -40,23 +41,23 @@
     <section class="metric-grid">
         <article class="metric-card">
             <span>Toplam Satış</span>
-            <strong>@Model.ToplamSatis.ToString("N2") ₺</strong>
+            <strong>@FaturaGorunum.Para(Model.ToplamSatis)</strong>
         </article>
         <article class="metric-card">
             <span>Toplam Alış</span>
-            <strong>@Model.ToplamAlis.ToString("N2") ₺</strong>
+            <strong>@FaturaGorunum.Para(Model.ToplamAlis)</strong>
         </article>
         <article class="metric-card metric-card-positive">
             <span>Toplam Tahsilat</span>
-            <strong>@Model.ToplamGiris.ToString("N2") ₺</strong>
+            <strong>@FaturaGorunum.Para(Model.ToplamGiris)</strong>
         </article>
         <article class="metric-card metric-card-negative">
             <span>Toplam Ödeme</span>
-            <strong>@Model.ToplamCikis.ToString("N2") ₺</strong>
+            <strong>@FaturaGorunum.Para(Model.ToplamCikis)</strong>
         </article>
         <article class="metric-card">
             <span>Cari Bakiye</span>
-            <strong>@Model.Bakiye.ToString("N2") ₺</strong>
+            <strong>@FaturaGorunum.Para(Model.Bakiye)</strong>
         </article>
     </section>
 
@@ -81,7 +82,7 @@
                                 <td>@(hareket.Tip == HareketTipi.Giris ? "Tahsilat" : "Ödeme")</td>
                                 <td>@hareket.Aciklama</td>
                                 <td class="amount-cell @(hareket.Tip == HareketTipi.Giris ? "amount-income" : "amount-expense")">
-                                    @hareket.Tutar.ToString("N2") ₺
+                                    @FaturaGorunum.Para(hareket.Tutar)
                                 </td>
                             </tr>
                         }

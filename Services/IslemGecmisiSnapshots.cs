@@ -141,6 +141,8 @@ public static class IslemGecmisiSnapshots
         x.FirmaId,
         x.CariKartId,
         x.FaturaNo,
+        x.SistemKayitNo,
+        x.TedarikciFaturaNo,
         Tip = x.Tip.ToString(),
         x.Tarih,
         x.VadeTarihi,

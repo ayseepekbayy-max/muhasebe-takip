@@ -1,0 +1,161 @@
+@page
+@using System.Globalization
+@using MuhasebeTakip2.App.Models
+@model MuhasebeTakip2.App.Pages.Faturalar.YeniModel
+@{
+    ViewData["Title"] = "Yeni Fatura";
+}
+
+<div class="app-page">
+    <section class="app-page-header">
+        <h1>Yeni Fatura</h1>
+    </section>
+
+    @if (TempData["Hata"] != null)
+    {
+        <div class="app-alert app-alert-danger">@TempData["Hata"]</div>
+    }
+    @if (TempData["Basari"] != null)
+    {
+        <div class="app-alert app-alert-success">@TempData["Basari"]</div>
+    }
+    @if (!ViewData.ModelState.IsValid)
+    {
+        <div class="app-alert app-alert-danger">
+            @foreach (var err in ViewData.ModelState.Values.SelectMany(v => v.Errors))
+            {
+                <div>@err.ErrorMessage</div>
+            }
+        </div>
+    }
+
+    <section class="app-form-panel">
+        <form method="post" asp-page-handler="Ekle" class="app-form-grid invoice-form-grid">
+            <partial name="~/Pages/Shared/_AccountingContextStamp.cshtml" />
+            <div class="form-field form-field-wide">
+                <label asp-for="Yeni.CariKartId">Cari</label>
+                <select asp-for="Yeni.CariKartId">
+                    <option value="0">Cari seçin</option>
+                    @foreach (var cari in Model.Cariler)
+                    {
+                        <option value="@cari.Id">@cari.Unvan (@cari.Tip.Metin())</option>
+                    }
+                </select>
+            </div>
+            <div class="form-field">
+                <label asp-for="Yeni.Tip">Fatura Tipi</label>
+                <select asp-for="Yeni.Tip">
+                    <option value="@FaturaTipi.Satis">Satış</option>
+                    <option value="@FaturaTipi.Alis">Alış</option>
+                </select>
+            </div>
+            <div class="form-field" id="supplierInvoiceField" hidden="@(Model.Yeni.Tip != FaturaTipi.Alis)">
+                <label asp-for="Yeni.TedarikciFaturaNo">Tedarikçi Fatura No</label>
+                <input asp-for="Yeni.TedarikciFaturaNo" placeholder="İsteğe bağlı" />
+            </div>
+            <div class="form-field"><label asp-for="Yeni.Tarih">Tarih</label><input asp-for="Yeni.Tarih" type="date" /></div>
+            <div class="form-field"><label asp-for="Yeni.VadeTarihi">Vade</label><input asp-for="Yeni.VadeTarihi" type="date" /></div>
+
+            <div class="invoice-lines-panel">
+                <div class="invoice-lines-header">
+                    <h2>Fatura Kalemleri</h2>
+                    <button type="button" class="btn btn-outline-primary btn-sm" id="addInvoiceLine">Kalem Ekle</button>
+                </div>
+                <div class="table-wrap">
+                    <table class="modern-table invoice-lines-table">
+                        <thead><tr><th>Kalem Açıklaması</th><th>Miktar</th><th>Birim Fiyat</th><th>KDV %</th><th>İşlem</th></tr></thead>
+                        <tbody id="invoiceLinesBody">
+                            @for (var i = 0; i < Model.Yeni.Kalemler.Count; i++)
+                            {
+                                <tr class="invoice-line-row">
+                                    <td><input name="Yeni.Kalemler[@i].Aciklama" aria-label="Kalem açıklaması" value="@Model.Yeni.Kalemler[i].Aciklama" placeholder="Ürün/hizmet açıklaması" /></td>
+                                    <td><input name="Yeni.Kalemler[@i].Miktar" aria-label="Miktar" value="@Model.Yeni.Kalemler[i].Miktar.ToString(CultureInfo.InvariantCulture)" type="number" step="0.01" min="0" /><input type="hidden" name="__Invariant" value="Yeni.Kalemler[@i].Miktar" /></td>
+                                    <td><input name="Yeni.Kalemler[@i].BirimFiyat" aria-label="Birim fiyat" value="@Model.Yeni.Kalemler[i].BirimFiyat.ToString(CultureInfo.InvariantCulture)" type="number" step="0.01" min="0" /><input type="hidden" name="__Invariant" value="Yeni.Kalemler[@i].BirimFiyat" /></td>
+                                    <td><input name="Yeni.Kalemler[@i].KdvOrani" aria-label="KDV oranı" value="@Model.Yeni.Kalemler[i].KdvOrani.ToString(CultureInfo.InvariantCulture)" type="number" step="0.01" min="0" /><input type="hidden" name="__Invariant" value="Yeni.Kalemler[@i].KdvOrani" /></td>
+                                    <td><button type="button" class="btn btn-outline-danger btn-sm remove-invoice-line">Sil</button></td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+            <div class="form-field form-field-wide"><label asp-for="Yeni.Aciklama">Not</label><input asp-for="Yeni.Aciklama" placeholder="Opsiyonel açıklama" /></div>
+            <div class="summary-grid invoice-create-totals" aria-live="polite">
+                <article><span>Ara Toplam</span><strong id="invoiceSubtotal">0,00 ₺</strong></article>
+                <article><span>KDV Toplamı</span><strong id="invoiceVat">0,00 ₺</strong></article>
+                <article><span>Genel Toplam</span><strong id="invoiceTotal">0,00 ₺</strong></article>
+            </div>
+            <div class="form-actions-row">
+                <button type="submit" class="btn btn-primary">Fatura Oluştur</button>
+                <a class="btn btn-outline-dark" asp-page="./Index">Vazgeç</a>
+            </div>
+        </form>
+    </section>
+
+</div>
+
+@section Scripts {
+    <script>
+        const invoiceType = document.getElementById('Yeni_Tip');
+        const supplierField = document.getElementById('supplierInvoiceField');
+        function updateSupplierField() {
+            supplierField.hidden = invoiceType.value !== 'Alis';
+            supplierField.querySelector('input').disabled = supplierField.hidden;
+        }
+        invoiceType.addEventListener('change', updateSupplierField);
+        updateSupplierField();
+
+        const invoiceLines = document.getElementById('invoiceLinesBody');
+        const invoiceAmount = new Intl.NumberFormat('tr-TR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+        function updateInvoiceTotals() {
+            let subtotal = 0;
+            let vat = 0;
+            for (const row of invoiceLines.rows) {
+                const [quantity, price, rate] = Array.from(row.querySelectorAll('input[type=number]'),
+                    input => input.valueAsNumber || 0);
+                const lineSubtotal = quantity * price;
+                subtotal += lineSubtotal;
+                vat += lineSubtotal * rate / 100;
+            }
+            document.getElementById('invoiceSubtotal').textContent = invoiceAmount.format(subtotal) + ' ₺';
+            document.getElementById('invoiceVat').textContent = invoiceAmount.format(vat) + ' ₺';
+            document.getElementById('invoiceTotal').textContent = invoiceAmount.format(subtotal + vat) + ' ₺';
+        }
+
+        invoiceLines.addEventListener('input', updateInvoiceTotals);
+        updateInvoiceTotals();
+
+        function reindexInvoiceLines() {
+            Array.from(invoiceLines.rows).forEach(function (row, index) {
+                row.querySelectorAll('input').forEach(function (input) {
+                    const attribute = input.name === '__Invariant' ? 'value' : 'name';
+                    input[attribute] = input[attribute].replace(/Yeni\.Kalemler\[\d+\]/, 'Yeni.Kalemler[' + index + ']');
+                });
+            });
+        }
+
+        document.getElementById('addInvoiceLine')?.addEventListener('click', function () {
+            const index = invoiceLines.rows.length;
+            const row = document.createElement('tr');
+            row.className = 'invoice-line-row';
+            row.innerHTML = `
+                <td><input name="Yeni.Kalemler[${index}].Aciklama" aria-label="Kalem açıklaması" placeholder="Ürün/hizmet açıklaması" /></td>
+                <td><input name="Yeni.Kalemler[${index}].Miktar" aria-label="Miktar" type="number" step="0.01" min="0" value="1" /><input type="hidden" name="__Invariant" value="Yeni.Kalemler[${index}].Miktar" /></td>
+                <td><input name="Yeni.Kalemler[${index}].BirimFiyat" aria-label="Birim fiyat" type="number" step="0.01" min="0" /><input type="hidden" name="__Invariant" value="Yeni.Kalemler[${index}].BirimFiyat" /></td>
+                <td><input name="Yeni.Kalemler[${index}].KdvOrani" aria-label="KDV oranı" type="number" step="0.01" min="0" value="20" /><input type="hidden" name="__Invariant" value="Yeni.Kalemler[${index}].KdvOrani" /></td>
+                <td><button type="button" class="btn btn-outline-danger btn-sm remove-invoice-line">Sil</button></td>`;
+            invoiceLines.appendChild(row);
+            updateInvoiceTotals();
+        });
+
+        invoiceLines.addEventListener('click', function (event) {
+            const button = event.target.closest('.remove-invoice-line');
+            if (!button) return;
+            if (invoiceLines.rows.length <= 1) return;
+            button.closest('tr').remove();
+            reindexInvoiceLines();
+            updateInvoiceTotals();
+        });
+    </script>
+}

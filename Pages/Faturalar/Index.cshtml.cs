@@ -25,6 +25,17 @@ public class IndexModel : PageModel
     public List<Fatura> Faturalar { get; set; } = new();
     public List<CariKart> Cariler { get; set; } = new();
 
+    [BindProperty(SupportsGet = true)]
+    public string? Arama { get; set; }
+
+    public bool DetayliFiltreVar => FiltreBaslangicTarihi.HasValue || FiltreBitisTarihi.HasValue
+        || FiltreCariId.HasValue || FiltreDurum.HasValue || !string.IsNullOrWhiteSpace(FiltreFaturaNo);
+
+
+
+    public static bool OdemeYapilabilir(Fatura fatura) => fatura.KalanTutar > 0
+        && fatura.Durum is not (FaturaDurumu.Odendi or FaturaDurumu.Iptal);
+
     public decimal ToplamSatis { get; set; }
     public decimal ToplamAlis { get; set; }
     public decimal BekleyenTahsilat { get; set; }
@@ -52,13 +63,7 @@ public class IndexModel : PageModel
     public FaturaTipi? Tip { get; set; }
 
     [BindProperty]
-    public FaturaForm Yeni { get; set; } = new();
-
-    [BindProperty]
     public OdemeForm Odeme { get; set; } = new();
-
-    [BindProperty]
-    public NumaraAyariForm NumaraAyari { get; set; } = new();
 
     public async Task<IActionResult> OnGetAsync()
     {
@@ -67,101 +72,10 @@ public class IndexModel : PageModel
         if (!await VerileriYukleAsync(firmaId))
             return StatusCode(403);
 
-        if (CariId.HasValue && Cariler.Any(x => x.Id == CariId.Value))
-            Yeni.CariKartId = CariId.Value;
-
-        if (Tip.HasValue && Enum.IsDefined(Tip.Value))
-            Yeni.Tip = Tip.Value;
+        if (CariId.HasValue)
+            return RedirectToPage("./Yeni", new { CariId, Tip });
 
         return Page();
-    }
-
-    public Task<IActionResult> OnPostEkleAsync()
-        => InvoicePaymentTransaction.RunPageAsync(_db, this, EkleAsync);
-
-    private async Task<IActionResult> EkleAsync()
-    {
-        var firmaId = AccountingPageContextFilter.CompanyId(HttpContext);
-
-        Yeni.Aciklama = (Yeni.Aciklama ?? "").Trim();
-        Yeni.Kalemler ??= new List<FaturaKalemForm>();
-
-        if (await CariScope.ForeignCardAsync(_db, firmaId, Yeni.CariKartId, HttpContext.RequestAborted) ||
-            Yeni.Kalemler.Any(x => x.Id.HasValue))
-            return StatusCode(403);
-
-        if (Yeni.CariKartId <= 0)
-            ModelState.AddModelError("", "Cari seçimi zorunludur.");
-
-        var secilenCari = await _db.CariKartlar
-            .AsNoTracking()
-            .FirstOrDefaultAsync(x => x.Id == Yeni.CariKartId && x.FirmaId == firmaId && x.AktifMi);
-        if (secilenCari == null)
-            ModelState.AddModelError("", "Seçilen cari bulunamadı.");
-        else if (Yeni.Tip == FaturaTipi.Satis && !secilenCari.Tip.AliciMi())
-            ModelState.AddModelError("", "Satış yalnızca alıcı veya alıcı-satıcı türündeki cariye eklenebilir.");
-        else if (Yeni.Tip == FaturaTipi.Alis && !secilenCari.Tip.SaticiMi())
-            ModelState.AddModelError("", "Alış yalnızca satıcı veya alıcı-satıcı türündeki cariye eklenebilir.");
-
-        var doluKalemler = TemizKalemler(Yeni.Kalemler);
-        KalemleriDogrula(doluKalemler);
-
-        if (!ModelState.IsValid)
-        {
-            Yeni.Kalemler = doluKalemler.Any() ? doluKalemler : Yeni.Kalemler;
-            if (!await VerileriYukleAsync(firmaId))
-                return StatusCode(403);
-            return Page();
-        }
-
-        var faturaKalemleri = FaturaKalemleriOlustur(doluKalemler);
-        var faturaNo = string.IsNullOrWhiteSpace(Yeni.FaturaNo)
-            ? await SiradakiFaturaNoAsync(firmaId)
-            : Yeni.FaturaNo.Trim();
-
-        var faturaNoVarMi = await _db.Faturalar
-            .AnyAsync(x => x.FirmaId == firmaId && x.FaturaNo == faturaNo);
-        if (faturaNoVarMi)
-        {
-            ModelState.AddModelError("", "Bu fatura numarası bu firmada zaten kullanılıyor.");
-            Yeni.Kalemler = doluKalemler;
-            if (!await VerileriYukleAsync(firmaId))
-                return StatusCode(403);
-            return Page();
-        }
-
-        var fatura = new Fatura
-        {
-            FirmaId = firmaId,
-            CariKartId = Yeni.CariKartId,
-            FaturaNo = faturaNo,
-            Tip = Yeni.Tip,
-            Tarih = ToUtcDate(Yeni.Tarih),
-            VadeTarihi = Yeni.VadeTarihi.HasValue ? ToUtcDate(Yeni.VadeTarihi.Value) : null,
-            AraToplam = faturaKalemleri.Sum(x => x.AraToplam),
-            KdvToplam = faturaKalemleri.Sum(x => x.KdvTutar),
-            GenelToplam = faturaKalemleri.Sum(x => x.GenelToplam),
-            OdenenToplam = 0,
-            Durum = FaturaDurumu.Bekliyor,
-            Aciklama = Yeni.Aciklama,
-            OlusturmaTarihi = DateTime.UtcNow,
-            AktifMi = true,
-            ArsivTarihi = null,
-            ArsivNotu = null,
-            Kalemler = faturaKalemleri
-        };
-
-        _db.Faturalar.Add(fatura);
-        await _db.SaveChangesWithAuditAsync(
-            () => _islemGecmisi.KaydetAsync(
-                "Faturalar",
-                "Ekleme",
-                $"Fatura oluşturuldu: {fatura.FaturaNo} (ID: {fatura.Id}).",
-                yeniDeger: IslemGecmisiSnapshots.Fatura(fatura)),
-            anaKaydiOnceKaydet: true);
-
-        TempData["Basari"] = "Fatura oluşturuldu.";
-        return RedirectToPage();
     }
 
     public Task<IActionResult> OnPostOdemeAsync()
@@ -180,13 +94,13 @@ public class IndexModel : PageModel
         if (!await KasaHesapService.GecerliMiAsync(_db, firmaId, Odeme.KasaHesapId))
         {
             TempData["Hata"] = KasaHesapService.SecimHatasi;
-            return RedirectToPage();
+            return OdemeSonrasiDon();
         }
 
         if (Odeme.FaturaId <= 0 || Odeme.Tutar <= 0)
         {
             TempData["Hata"] = "Ödeme/tahsilat tutarı sıfırdan büyük olmalıdır.";
-            return RedirectToPage();
+            return OdemeSonrasiDon();
         }
 
         await InvoicePaymentTransaction.LockInvoiceAsync(_db, firmaId, Odeme.FaturaId, HttpContext.RequestAborted);
@@ -200,13 +114,26 @@ public class IndexModel : PageModel
         if (fatura == null)
         {
             TempData["Hata"] = "Fatura bulunamadı.";
-            return RedirectToPage();
+            return OdemeSonrasiDon();
         }
 
         if (fatura.Durum == FaturaDurumu.Iptal)
         {
             TempData["Hata"] = "İptal edilmiş faturaya ödeme veya tahsilat eklenemez.";
-            return RedirectToPage();
+            return OdemeSonrasiDon();
+        }
+
+        var istekKaydi = $"[Fatura {Odeme.FaturaId}; işlem {Odeme.IstekId:N}]";
+        if (Odeme.IstekId == Guid.Empty || !ModelState.IsValid || Odeme.Tarih == default)
+        {
+            TempData["Hata"] = "İşlem tarihi, tutar ve form bilgilerini kontrol edin.";
+            return OdemeSonrasiDon();
+        }
+        if (await _db.IslemGecmisleri.AnyAsync(x => x.FirmaId == firmaId && x.Modul == "Faturalar"
+            && x.IslemTuru == "Ödeme" && x.Aciklama.StartsWith(istekKaydi)))
+        {
+            TempData["Basari"] = "Bu işlem daha önce kaydedildi.";
+            return OdemeSonrasiDon();
         }
 
         var eskiDeger = IslemGecmisiSnapshots.Fatura(fatura);
@@ -215,7 +142,7 @@ public class IndexModel : PageModel
         if (kalan <= 0)
         {
             TempData["Hata"] = "Bu fatura zaten kapalı.";
-            return RedirectToPage();
+            return OdemeSonrasiDon();
         }
 
         var islenecekTutar = Math.Min(Odeme.Tutar, kalan);
@@ -245,8 +172,8 @@ public class IndexModel : PageModel
                     "Faturalar",
                     "Ödeme",
                     fatura.Durum == FaturaDurumu.Odendi
-                        ? $"Fatura ödendi: {fatura.FaturaNo}."
-                        : $"Faturaya kısmi {islemAdi.ToLowerInvariant()} işlendi: {fatura.FaturaNo}.",
+                        ? $"{istekKaydi} Fatura ödendi: {fatura.FaturaNo}."
+                        : $"{istekKaydi} Faturaya kısmi {islemAdi.ToLowerInvariant()} işlendi: {fatura.FaturaNo}.",
                     eskiDeger,
                     IslemGecmisiSnapshots.Fatura(fatura));
 
@@ -269,8 +196,13 @@ public class IndexModel : PageModel
             anaKaydiOnceKaydet: false);
 
         TempData["Basari"] = $"{islemAdi} kaydedildi ve kasaya işlendi.";
-        return RedirectToPage();
+        return OdemeSonrasiDon();
     }
+
+    private RedirectToPageResult OdemeSonrasiDon() => Odeme.DetayaDon
+        ? RedirectToPage("./Detay", new { id = Odeme.FaturaId })
+        : RedirectToPage("./Index", new { Tip, Arama, FiltreCariId, FiltreDurum, FiltreFaturaNo,
+            FiltreBaslangicTarihi, FiltreBitisTarihi });
 
     public Task<IActionResult> OnPostSilAsync(int id)
         => InvoicePaymentTransaction.RunPageAsync(_db, this, () => ArsivleAsync(id));
@@ -339,36 +271,6 @@ public class IndexModel : PageModel
         BekleyenTahsilat = aktifFaturalar.Where(x => x.Tip == FaturaTipi.Satis).Sum(x => Math.Max(0, x.KalanTutar));
         BekleyenOdeme = aktifFaturalar.Where(x => x.Tip == FaturaTipi.Alis).Sum(x => Math.Max(0, x.KalanTutar));
 
-        var ayar = await _db.FaturaNumaraAyarlari.AsNoTracking().FirstOrDefaultAsync(x => x.FirmaId == firmaId)
-            ?? VarsayilanNumaraAyari(firmaId);
-        NumaraAyari = new NumaraAyariForm
-        {
-            Prefix = ayar.Prefix,
-            SonNumara = ayar.SonNumara,
-            SiraUzunlugu = ayar.SiraUzunlugu,
-            YilEkle = ayar.YilEkle,
-            SiradakiOrnek = NumaraOlustur(ayar, ayar.SonNumara + 1)
-        };
-
-        if (Yeni.Tarih == default)
-            Yeni.Tarih = DateTime.UtcNow.Date;
-
-        Yeni.Kalemler ??= new List<FaturaKalemForm>();
-        if (!Yeni.Kalemler.Any())
-            Yeni.Kalemler.Add(new FaturaKalemForm());
-
-        foreach (var kalem in Yeni.Kalemler)
-        {
-            if (kalem.Miktar <= 0)
-                kalem.Miktar = 1;
-
-            if (kalem.KdvOrani <= 0)
-                kalem.KdvOrani = 20;
-        }
-
-        if (Odeme.Tarih == default)
-            Odeme.Tarih = DateTime.UtcNow.Date;
-
         return true;
     }
 
@@ -394,7 +296,7 @@ public class IndexModel : PageModel
         var basliklar = new[]
         {
             "Tarih", "Fatura No", "Tip", "Cari", "Durum",
-            "Ara Toplam", "KDV", "Genel Toplam", "Ödenen", "Kalan", "Vade", "Açıklama"
+            "Ara Toplam", "KDV", "Genel Toplam", "Ödenen", "Kalan", "Vade", "Açıklama", "Sistem Kayıt No", "Tedarikçi Fatura No", "Resmî Belge No"
         };
 
         for (var i = 0; i < basliklar.Length; i++)
@@ -424,6 +326,10 @@ public class IndexModel : PageModel
                 ws.Cell(row, 11).Style.DateFormat.Format = "dd.MM.yyyy";
             }
             ws.Cell(row, 12).Value = fatura.Aciklama;
+            if (fatura.SistemKayitNo is { } sistemNo)
+                ws.Cell(row, 13).Value = sistemNo;
+            ws.Cell(row, 14).Value = fatura.GorunenTedarikciFaturaNo ?? "";
+            ws.Cell(row, 15).Value = fatura.ResmiElektronikMi ? fatura.FaturaNo : "";
             ws.Range(row, 6, row, 10).Style.NumberFormat.Format = "#,##0.00";
             row++;
         }
@@ -475,36 +381,22 @@ public class IndexModel : PageModel
         if (!string.IsNullOrWhiteSpace(FiltreFaturaNo))
         {
             var faturaNo = FiltreFaturaNo.Trim().ToLower();
-            sorgu = sorgu.Where(x => x.FaturaNo.ToLower().Contains(faturaNo));
+            sorgu = sorgu.Where(x => x.FaturaNo.ToLower().Contains(faturaNo)
+                || (x.TedarikciFaturaNo != null && x.TedarikciFaturaNo.ToLower().Contains(faturaNo)));
+        }
+
+        if (Tip.HasValue && Enum.IsDefined(Tip.Value))
+            sorgu = sorgu.Where(x => x.Tip == Tip.Value);
+
+        if (!string.IsNullOrWhiteSpace(Arama))
+        {
+            var arama = Arama.Trim().ToLowerInvariant();
+            sorgu = sorgu.Where(x => x.FaturaNo.ToLower().Contains(arama)
+                || (x.TedarikciFaturaNo != null && x.TedarikciFaturaNo.ToLower().Contains(arama))
+                || (x.CariKart != null && x.CariKart.Unvan.ToLower().Contains(arama)));
         }
 
         return sorgu;
-    }
-
-    private async Task<string> SiradakiFaturaNoAsync(int firmaId)
-    {
-        var ayar = await _db.FaturaNumaraAyarlari.FirstOrDefaultAsync(x => x.FirmaId == firmaId);
-        if (ayar == null)
-        {
-            ayar = VarsayilanNumaraAyari(firmaId);
-            _db.FaturaNumaraAyarlari.Add(ayar);
-        }
-
-        ayar.SonNumara += 1;
-        return NumaraOlustur(ayar, ayar.SonNumara);
-    }
-
-    private static FaturaNumaraAyari VarsayilanNumaraAyari(int firmaId) =>
-        new() { FirmaId = firmaId, Prefix = "FTR", SonNumara = 0, SiraUzunlugu = 4, YilEkle = true };
-
-    private static string NumaraOlustur(FaturaNumaraAyari ayar, int sira)
-    {
-        var parcalar = new List<string> { ayar.Prefix };
-        if (ayar.YilEkle)
-            parcalar.Add(DateTime.Now.Year.ToString());
-
-        parcalar.Add(sira.ToString().PadLeft(ayar.SiraUzunlugu, '0'));
-        return string.Join("-", parcalar);
     }
 
     internal static List<FaturaKalemForm> TemizKalemler(IEnumerable<FaturaKalemForm> kalemler)
@@ -521,7 +413,7 @@ public class IndexModel : PageModel
             .ToList();
     }
 
-    private void KalemleriDogrula(List<FaturaKalemForm> kalemler)
+    internal static void KalemleriDogrula(Microsoft.AspNetCore.Mvc.ModelBinding.ModelStateDictionary ModelState, List<FaturaKalemForm> kalemler)
     {
         if (!kalemler.Any())
             ModelState.AddModelError("", "En az bir fatura kalemi girilmelidir.");
@@ -571,17 +463,6 @@ public class IndexModel : PageModel
         return DateTime.SpecifyKind(value.Date, DateTimeKind.Utc);
     }
 
-    public class FaturaForm
-    {
-        public int CariKartId { get; set; }
-        public string? FaturaNo { get; set; }
-        public FaturaTipi Tip { get; set; } = FaturaTipi.Satis;
-        public DateTime Tarih { get; set; } = DateTime.UtcNow.Date;
-        public DateTime? VadeTarihi { get; set; }
-        public List<FaturaKalemForm> Kalemler { get; set; } = new() { new FaturaKalemForm() };
-        public string? Aciklama { get; set; }
-    }
-
     public class FaturaKalemForm
     {
         public int? Id { get; set; }
@@ -594,17 +475,10 @@ public class IndexModel : PageModel
     public class OdemeForm
     {
         public int? KasaHesapId { get; set; }
+        public Guid IstekId { get; set; }
+        public bool DetayaDon { get; set; }
         public int FaturaId { get; set; }
         public decimal Tutar { get; set; }
         public DateTime Tarih { get; set; } = DateTime.UtcNow.Date;
-    }
-
-    public class NumaraAyariForm
-    {
-        public string Prefix { get; set; } = "FTR";
-        public int SonNumara { get; set; }
-        public int SiraUzunlugu { get; set; } = 4;
-        public bool YilEkle { get; set; } = true;
-        public string SiradakiOrnek { get; set; } = "";
     }
 }

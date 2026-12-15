@@ -1,4 +1,5 @@
 @page
+@using MuhasebeTakip2.App.Pages.Faturalar
 @using MuhasebeTakip2.App.Models
 @model MuhasebeTakip2.App.Pages.CariKartlar.IndexModel
 @{
@@ -60,7 +61,7 @@
         </article>
         <article class="metric-card @(Model.ToplamBakiye < 0 ? "metric-card-negative" : "metric-card-positive")">
             <span>Toplam Bakiye</span>
-            <strong>@Model.ToplamBakiye.ToString("N2") ₺</strong>
+            <strong>@FaturaGorunum.Para(Model.ToplamBakiye)</strong>
         </article>
     </section>
 
@@ -178,19 +179,19 @@
                             </div>
                             <div>
                                 <span>Tahsilat</span>
-                                <strong class="amount-income">@cari.ToplamTahsilat.ToString("N2") ₺</strong>
+                                <strong class="amount-income">@FaturaGorunum.Para(cari.ToplamTahsilat)</strong>
                             </div>
                             <div>
                                 <span>Ödeme</span>
-                                <strong class="amount-expense">@cari.ToplamOdeme.ToString("N2") ₺</strong>
+                                <strong class="amount-expense">@FaturaGorunum.Para(cari.ToplamOdeme)</strong>
                             </div>
                             <div>
                                 <span>Cari Bakiye</span>
-                                <strong class="@(cariBakiye < 0 ? "amount-expense" : "amount-income")">@cariBakiye.ToString("N2") ₺</strong>
+                                <strong class="@(cariBakiye < 0 ? "amount-expense" : "amount-income")">@FaturaGorunum.Para(cariBakiye)</strong>
                             </div>
                             <div>
                                 <span>Faturalar</span>
-                                <strong>@cari.FaturaSayisi adet · @cari.ToplamFaturaTutari.ToString("N2") ₺</strong>
+                                <strong>@cari.FaturaSayisi adet · @FaturaGorunum.Para(cari.ToplamFaturaTutari)</strong>
                             </div>
                         </div>
 
@@ -199,12 +200,12 @@
                             <a class="btn btn-primary btn-sm" asp-page="/CariKartlar/Ekstre" asp-route-id="@cari.Id">Ekstre</a>
                             @if (cari.Tip.AliciMi())
                             {
-                                <a class="btn btn-outline-success btn-sm" asp-page="/Faturalar/Index" asp-route-cariId="@cari.Id" asp-route-tip="@FaturaTipi.Satis" asp-fragment="yeniFatura">Satış Ekle</a>
+                                <a class="btn btn-outline-success btn-sm" asp-page="/Faturalar/Yeni" asp-route-cariId="@cari.Id" asp-route-tip="@FaturaTipi.Satis">Satış Ekle</a>
                                 <a class="btn btn-outline-success btn-sm" asp-page="/Kasa/HareketEkle" asp-route-cariId="@cari.Id" asp-route-tip="@HareketTipi.Giris">Tahsilat</a>
                             }
                             @if (cari.Tip.SaticiMi())
                             {
-                                <a class="btn btn-outline-warning btn-sm" asp-page="/Faturalar/Index" asp-route-cariId="@cari.Id" asp-route-tip="@FaturaTipi.Alis" asp-fragment="yeniFatura">Alış Ekle</a>
+                                <a class="btn btn-outline-warning btn-sm" asp-page="/Faturalar/Yeni" asp-route-cariId="@cari.Id" asp-route-tip="@FaturaTipi.Alis">Alış Ekle</a>
                                 <a class="btn btn-outline-warning btn-sm" asp-page="/Kasa/HareketEkle" asp-route-cariId="@cari.Id" asp-route-tip="@HareketTipi.Cikis">Ödeme</a>
                             }
                             <a class="btn btn-outline-dark btn-sm"

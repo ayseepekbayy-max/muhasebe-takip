@@ -22,7 +22,8 @@ builder.Services.AddScoped<PrivateSessionRenewal>();
 builder.Services.Configure<PrivateMediaOptions>(builder.Configuration.GetSection("PrivateMedia"));
 builder.Services.AddScoped<PrivateMediaStore>();
 builder.Services.AddSingleton<PrivatePresenceTracker>();
-builder.Services.AddHostedService<PrivateMediaCleanupService>();
+if (builder.Configuration.GetValue("PrivateMedia:CleanupEnabled", true))
+    builder.Services.AddHostedService<PrivateMediaCleanupService>();
 
 builder.Services.AddSession(options =>
 {

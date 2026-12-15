@@ -522,8 +522,19 @@ namespace MuhasebeTakip2.App.Migrations
                     b.Property<DateTime>("OlusturmaTarihi")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<bool>("ResmiElektronikMi")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(false);
+
                     b.Property<DateTime>("Tarih")
                         .HasColumnType("timestamp with time zone");
+
+                    b.Property<int?>("SistemKayitNo")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("TedarikciFaturaNo")
+                        .HasColumnType("text");
 
                     b.Property<int>("Tip")
                         .HasColumnType("integer");
@@ -535,8 +546,25 @@ namespace MuhasebeTakip2.App.Migrations
 
                     b.HasIndex("CariKartId");
 
-                    b.HasIndex("FirmaId", "FaturaNo")
-                        .IsUnique();
+                    b.HasIndex(new[] { "FirmaId", "FaturaNo" }, "IX_Faturalar_AktifManuelSatisNo")
+                        .IsUnique()
+                        .HasFilter("\"AktifMi\" AND NOT \"ResmiElektronikMi\" AND \"Tip\" = 1");
+
+                    b.HasIndex(new[] { "FirmaId", "CariKartId", "FaturaNo" }, "IX_Faturalar_AktifManuelAlisNo")
+                        .IsUnique()
+                        .HasFilter("\"AktifMi\" AND NOT \"ResmiElektronikMi\" AND \"Tip\" = 2");
+
+                    b.HasIndex(new[] { "FirmaId", "FaturaNo" }, "IX_Faturalar_ResmiElektronikNo")
+                        .IsUnique()
+                        .HasFilter("\"ResmiElektronikMi\"");
+
+                    b.HasIndex(new[] { "FirmaId", "SistemKayitNo" }, "IX_Faturalar_Firma_SistemKayitNo")
+                        .IsUnique()
+                        .HasFilter("\"SistemKayitNo\" IS NOT NULL");
+
+                    b.HasIndex(new[] { "FirmaId", "CariKartId", "TedarikciFaturaNo" }, "IX_Faturalar_TedarikciFaturaNo")
+                        .IsUnique()
+                        .HasFilter("\"AktifMi\" AND NOT \"ResmiElektronikMi\" AND \"Tip\" = 2 AND \"TedarikciFaturaNo\" IS NOT NULL");
 
                     b.ToTable("Faturalar");
                 });
